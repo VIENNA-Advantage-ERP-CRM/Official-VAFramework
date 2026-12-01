@@ -126,6 +126,9 @@ VIS = window.VIS || {};
         // existed, or when the session expired before the lookup could run - so
         // it is untranslated by design, not a missed msg() lookup.
         if (ev.Title) return esc(ev.Title);
+        // Created / Updated carry no server title; translate them here.
+        if (ev.Type === "created") return esc(msg("Created", "Created"));
+        if (ev.Type === "updated") return esc(msg("Updated", "Updated"));
         var title = tlNorm(ev.Type || ev.RawEventType);
         // Node is joined from AD_WF_Node, so it is set on workflow rows only.
         return esc(ev.Node ? title + " " + ev.Node : title);

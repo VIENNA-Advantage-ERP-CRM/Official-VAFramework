@@ -85,7 +85,7 @@ namespace VAdvantage.Model
                 + "WHERE AD_Reference_ID=" + AD_Reference_ID + " AND Value='" + value + "'" :
                 "SELECT t.Name FROM AD_Ref_List_Trl t"
                 + " INNER JOIN AD_Ref_List r ON (r.AD_Ref_List_ID=t.AD_Ref_List_ID) "
-                + "WHERE r.AD_Reference_ID=" + AD_Reference_ID + " AND r.Value='" + value + "' AND t.AD_Language=" + AD_Language;
+                + "WHERE r.AD_Reference_ID=" + AD_Reference_ID + " AND r.Value='" + value + "' AND t.AD_Language='" + AD_Language + "'";
             DataSet ds = null;
             try
             {
