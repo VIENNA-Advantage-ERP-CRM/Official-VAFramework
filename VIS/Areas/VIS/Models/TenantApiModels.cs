@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace VIS.Models
 {
     /// <summary>
@@ -58,6 +60,39 @@ namespace VIS.Models
         /// Its modules are installed after the response has gone out; Tenant.LogKey names that run.
         /// </summary>
         public SelectedPackageInfo SelectedPackage { get; set; }
+
+        /// <summary>
+        /// Optional new passwords for the built-in System accounts. Only the accounts given a
+        /// password are changed, and only once the tenant has been created.
+        /// </summary>
+        public SystemUserPasswords SystemPasswords { get; set; }
+    }
+
+    /// <summary>
+    /// New passwords for the System tenant's built-in accounts. Empty or missing = leave that
+    /// account's password as it is. Each one given must meet the password policy.
+    /// </summary>
+    public class SystemUserPasswords
+    {
+        /// <summary>SuperUser (AD_User_ID 100)</summary>
+        public string SuperUser { get; set; }
+
+        /// <summary>System (AD_User_ID 0)</summary>
+        public string System { get; set; }
+
+        /// <summary>IdeasIncAdmin (found by its search key in the System tenant)</summary>
+        public string IdeasIncAdmin { get; set; }
+    }
+
+    /// <summary>
+    /// Outcome of one system account password change.
+    /// </summary>
+    public class SystemPasswordResult
+    {
+        /// <summary>SuperUser, System or IdeasIncAdmin</summary>
+        public string User { get; set; }
+
+        public bool Updated { get; set; }
     }
 
     /// <summary>
@@ -78,5 +113,12 @@ namespace VIS.Models
         /// when creation stopped part way (Success false), so the caller can see what exists.
         /// </summary>
         public TenantInfo Tenant { get; set; }
+
+        /// <summary>
+        /// One entry per system account a password was sent for - null when none was. With
+        /// Success true and Error SystemPasswordNotUpdated the tenant exists but at least one
+        /// of these is Updated false.
+        /// </summary>
+        public List<SystemPasswordResult> PasswordUpdates { get; set; }
     }
 }

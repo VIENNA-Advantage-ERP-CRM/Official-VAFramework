@@ -73,8 +73,8 @@ namespace VIS.Helpers
             List<KeyNamePair> roles = null;
             try
             {
-                /* No OTP push to the VA Mobile App - the API takes no one time password,
-                   so the user would get a code on the phone that nothing can use. */
+                /* For a VA Mobile App user with a linked device Login still pushes an OTP to
+                   the phone, as on the login screen - the API never asks for it. */
                 if (!LoginHelper.Login(model, out roles, GetClientIP(), false, false))
                 {
                     return Fail(HttpStatusCode.Unauthorized, "UserPwdError");

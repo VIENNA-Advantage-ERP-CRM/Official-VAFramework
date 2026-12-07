@@ -30,19 +30,35 @@ namespace VIS.Controllers
     /// password alone is enough. Authorization: the user needs a System role (AD_Client_ID = 0) that has
     /// access to the Initial Tenant Setup form - the same people who can open the screen.
     /// The tenant is then created by VSetupModel.InitailizeClientSetup, the method behind
-    /// VSetupController.InitailizeClientSetup.
+    /// VSetupController.InitailizeClientSetup. When the request carries SystemPasswords, the
+    /// SuperUser, System and IdeasIncAdmin accounts given one get it once the tenant exists.
     ///
     /// Named VISTenant rather than Tenant: Web API picks controllers by name across every
     /// loaded assembly, and a module with a TenantController would make both unreachable.
     /// </summary>
     public class VISTenantController : ApiController
     {
+        //  the built-in System tenant accounts whose password a call may set
+        private const string SUPERUSER = "SuperUser";
+        private const string SYSTEM = "System";
+        private const string IDEASINCADMIN = "IdeasIncAdmin";
+
+        /// <summary>A system account to give a new password, checked and found</summary>
+        private class SystemAccount
+        {
+            public string Name;
+            public int AD_User_ID;
+            public string Password;
+        }
+
         /// <summary>
         /// Creates a tenant.
         /// </summary>
         /// <returns>
-        /// 200 - created, Tenant holds the tenant, its admin user and password.
-        /// 400 - a field is missing or wrong (Error says which).
+        /// 200 - created, Tenant holds the tenant, its admin user and password. With
+        ///       SystemPasswords, PasswordUpdates says which accounts were changed.
+        /// 400 - a field is missing or wrong (Error says which), or a system password does not
+        ///       meet the password policy.
         /// 401 - no or wrong credentials.
         /// 403 - authenticated, but not allowed: no System role with access to the setup form,
         ///       account locked, IP not allowed, password expired.
@@ -85,6 +101,17 @@ namespace VIS.Controllers
                 return Fail(HttpStatusCode.BadRequest, error, language);
             }
 
+            /* Checked before anything is created, so a password the policy refuses does not
+               leave a tenant behind with the system accounts unchanged. */
+            List<SystemAccount> systemAccounts;
+            string account;
+            error = ValidateSystemPasswords(request.SystemPasswords, out systemAccounts, out account);
+            request.SystemPasswords = null;
+            if (error != null)
+            {
+                return Fail(HttpStatusCode.BadRequest, error, language, account);
+            }
+
             VSetupModel setup = new VSetupModel();
             if (!setup.IsTenantNameAvailable(request.ClientName))
             {
@@ -99,7 +126,8 @@ namespace VIS.Controllers
                 ctx = ApiAuthHelper.CreateContext(auth.Model, role.GetKey(), role.GetName(), 0, 0, language, Request);
 
                 VLogger.Get().SaveInfo("Tenant API", "Tenant creation requested by " + userValue + " (Role=" + role.GetName()
-                    + ") - Name=" + request.ClientName + ", Org=" + request.OrgName + ", UserClient=" + request.UserClient);
+                    + ") - Name=" + request.ClientName + ", Org=" + request.OrgName + ", UserClient=" + request.UserClient
+                    + (systemAccounts.Count > 0 ? ", new password for " + String.Join(", ", systemAccounts.Select(a => a.Name)) : ""));
 
                 string selectedPackage = request.SelectedPackage == null ? null : JsonConvert.SerializeObject(request.SelectedPackage);
 
@@ -146,7 +174,136 @@ namespace VIS.Controllers
                 });
             }
 
-            return Respond(HttpStatusCode.OK, new CreateTenantResponse() { Success = true, Tenant = tInfo });
+            CreateTenantResponse response = new CreateTenantResponse() { Success = true, Tenant = tInfo };
+
+            //  System account passwords - only those sent, and only now that the tenant exists
+            if (systemAccounts.Count > 0)
+            {
+                response.PasswordUpdates = UpdateSystemPasswords(systemAccounts, AD_User_ID, userValue, ctx);
+                List<string> notUpdated = response.PasswordUpdates.Where(p => !p.Updated).Select(p => p.User).ToList();
+                if (notUpdated.Count > 0)
+                {
+                    //  the tenant is there all the same - Success stays true, Error says what is missing
+                    response.Error = "SystemPasswordNotUpdated";
+                    response.Message = ApiAuthHelper.GetMessage(language, response.Error, GetDefaultText(response.Error))
+                        + ": " + String.Join(", ", notUpdated);
+                }
+            }
+
+            return Respond(HttpStatusCode.OK, response);
+        }
+
+        /// <summary>
+        /// Checks the system account passwords of the request: each one given must meet the
+        /// password policy and its account must exist. Accounts without a password are left out.
+        /// </summary>
+        /// <param name="accounts">the accounts to change, empty when none was given a password</param>
+        /// <param name="account">the account the error is about</param>
+        /// <returns>message key of the first problem, null when they are fine</returns>
+        private string ValidateSystemPasswords(SystemUserPasswords passwords, out List<SystemAccount> accounts, out string account)
+        {
+            accounts = new List<SystemAccount>();
+            account = null;
+            if (passwords == null)
+            {
+                return null;
+            }
+
+            List<KeyValuePair<string, string>> wanted = new List<KeyValuePair<string, string>>()
+            {
+                new KeyValuePair<string, string>(SUPERUSER, passwords.SuperUser),
+                new KeyValuePair<string, string>(SYSTEM, passwords.System),
+                new KeyValuePair<string, string>(IDEASINCADMIN, passwords.IdeasIncAdmin)
+            };
+            foreach (KeyValuePair<string, string> w in wanted)
+            {
+                if (String.IsNullOrEmpty(w.Value))
+                {
+                    continue;   //  not sent - that account keeps its password
+                }
+                account = w.Key;
+
+                /* The policy the login screen applies to a new password. It also keeps quotes
+                   out - Common.UpdatePasswordAndValidity puts the value into its SQL as it is. */
+                string key = LoginHelper.ValidatePassword(null, w.Value, w.Value);
+                if (!String.IsNullOrEmpty(key))
+                {
+                    return key;
+                }
+
+                int id = GetSystemUserID(w.Key);
+                if (id < 0)
+                {
+                    return "SystemUserNotFound";
+                }
+                accounts.Add(new SystemAccount() { Name = w.Key, AD_User_ID = id, Password = w.Value });
+            }
+            account = null;
+            return null;
+        }
+
+        /// <summary>
+        /// AD_User_ID of a built-in System tenant account, -1 when it is not there.
+        /// </summary>
+        private int GetSystemUserID(string name)
+        {
+            string sql;
+            switch (name)
+            {
+                //  fixed IDs - the login check knows SuperUser as 100 too, whatever its search key
+                case SUPERUSER: sql = "SELECT AD_User_ID FROM AD_User WHERE AD_Client_ID=0 AND AD_User_ID=100"; break;
+                case SYSTEM: sql = "SELECT AD_User_ID FROM AD_User WHERE AD_Client_ID=0 AND AD_User_ID=0"; break;
+                case IDEASINCADMIN: sql = "SELECT MIN(AD_User_ID) FROM AD_User WHERE AD_Client_ID=0 AND UPPER(Value)='IDEASINCADMIN'"; break;
+                default: return -1;
+            }
+            object id = DB.ExecuteScalar(sql);
+            if (id == null || id == DBNull.Value)
+            {
+                return -1;
+            }
+            return Util.GetValueOfInt(id);
+        }
+
+        /// <summary>
+        /// Sets the new passwords - as the login screen does when a user sets a new password:
+        /// stored encrypted or hashed as AD_User.Password is set up, with a fresh expiry date.
+        /// Done directly rather than through MUser, which lets only the user themself change the
+        /// password of a user with a role.
+        /// </summary>
+        /// <param name="AD_User_ID">the caller, recorded as UpdatedBy</param>
+        private List<SystemPasswordResult> UpdateSystemPasswords(List<SystemAccount> accounts, int AD_User_ID, string userValue, Ctx ctx)
+        {
+            int validity = ctx == null ? 0 : ctx.GetContextAsInt("#" + VAdvantage.Common.Common.Password_Valid_Upto_Key);
+            if (validity <= 0)
+            {
+                validity = VAdvantage.Common.Common.GetPassword_Valid_Upto;
+            }
+
+            List<SystemPasswordResult> results = new List<SystemPasswordResult>();
+            foreach (SystemAccount a in accounts)
+            {
+                bool updated = false;
+                try
+                {
+                    updated = VAdvantage.Common.Common.UpdatePasswordAndValidity(a.Password, a.AD_User_ID, AD_User_ID, validity, null);
+                }
+                catch (Exception ex)
+                {
+                    VLogger.Get().Log(Level.SEVERE, "Tenant API - password of " + a.Name + " not changed", ex);
+                }
+                a.Password = null;
+
+                if (updated)
+                {
+                    VLogger.Get().SaveInfo("Tenant API", "Password of " + a.Name + " (AD_User_ID=" + a.AD_User_ID + ") changed by " + userValue);
+                }
+                else
+                {
+                    VLogger.Get().Log(Level.WARNING, "Tenant API - password of " + a.Name + " (AD_User_ID=" + a.AD_User_ID + ") not changed");
+                }
+                results.Add(new SystemPasswordResult() { User = a.Name, Updated = updated });
+            }
+            return results;
         }
 
         /// <summary>
@@ -259,13 +416,15 @@ namespace VIS.Controllers
         /// <summary>
         /// Error answer. A 401 also names the scheme to authenticate with.
         /// </summary>
-        private HttpResponseMessage Fail(HttpStatusCode status, string error, string language)
+        /// <param name="subject">what the error is about, put in front of the message - e.g. the system account</param>
+        private HttpResponseMessage Fail(HttpStatusCode status, string error, string language, string subject = null)
         {
+            string message = ApiAuthHelper.GetMessage(language, error, GetDefaultText(error));
             HttpResponseMessage response = Respond(status, new CreateTenantResponse()
             {
                 Success = false,
                 Error = error,
-                Message = ApiAuthHelper.GetMessage(language, error, GetDefaultText(error))
+                Message = String.IsNullOrEmpty(subject) ? message : subject + ": " + message
             });
             if (status == HttpStatusCode.Unauthorized)
             {
@@ -304,6 +463,9 @@ namespace VIS.Controllers
                 case "UsernameMustBeDifferent": return "Tenant user and organization user must be different";
                 case "VIS_TenantNameExists": return "Invalid: Tenant name already exists";
                 case "ErrorCreatingTenant": return "Error creating tenant";
+                case "mustMatchCriteria": return "Password must start with a letter, be at least 5 characters long and contain an upper case letter, a lower case letter, a digit and one of @$!%*?&";
+                case "SystemUserNotFound": return "System account not found";
+                case "SystemPasswordNotUpdated": return "Tenant created, but the password of these system accounts was not changed";
                 default: return key;
             }
         }
