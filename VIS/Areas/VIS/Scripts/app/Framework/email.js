@@ -246,7 +246,7 @@
             if (!callingFromOutsideofWindow) {
                 loadFields(false);
                 addPrintOption();
-             //   initEmailAutoComplete();  
+                //   initEmailAutoComplete();  
             }
             //  loadTextArea();
             //createDesign();
@@ -429,7 +429,7 @@
                     $to = $root.find('#' + self.windowNo + "_emailTo");
                     $bcc = $root.find('#' + self.windowNo + "_emailBcc");
                     $cc = $root.find('#' + self.windowNo + "_eamilCc");
-                   // $cc.css("margin-top", "2px");
+                    // $cc.css("margin-top", "2px");
                     $cc.parent().css("margin-top", "4px");
                     $root.find(".vis-Email-textarea-div").height($root.height() - (115 + 30));
                     $refresh = $root.find('#' + self.windowNo + "_emailRefresh");
@@ -511,7 +511,7 @@
             let primary = language.split('-')[0];   // ar_IQ → ar
 
             // Try full locale first (ar-IQ.json)
-            $.getJSON(VIS.Application.contextUrl+`Areas/KJS/Scripts/SyncfusionLocale/${language}.json`)
+            $.getJSON(VIS.Application.contextUrl + `Areas/KJS/Scripts/SyncfusionLocale/${language}.json`)
                 .done(function (data) {
                     ej.base.L10n.load(data);
                     ej.base.setCulture(language);
@@ -519,7 +519,7 @@
                 })
                 .fail(function () {
                     // If full locale not found, try the primary one (ar.json)
-                    $.getJSON(VIS.Application.contextUrl +`Areas/KJS/Scripts/SyncfusionLocale/${primary}.json`)
+                    $.getJSON(VIS.Application.contextUrl + `Areas/KJS/Scripts/SyncfusionLocale/${primary}.json`)
                         .done(function (data) {
                             ej.base.L10n.load(data);
                             ej.base.setCulture(primary);
@@ -533,7 +533,68 @@
         }
 
 
-      
+
+
+        // Signature of the sending mailbox (Mail Configuration), placeholders already filled; empty for none
+        var mailSignature = "";
+
+        // The signature in the body: a div with this class, so it can be found again after the body is replaced
+        var SIGNATURE_CLASS = "vis-email-signature";
+
+        function signatureBlock() {
+            return "<div class='" + SIGNATURE_CLASS + "'>" + mailSignature + "</div>";
+        }
+
+        /**
+         * Whether the body still holds the signature (false once the user deleted it, then it is not added again)
+         */
+        function hasSignature() {
+            if (!mailSignature || !$textAreakeno) {
+                return false;
+            }
+            return $("<div>").html($textAreakeno.value()).find("." + SIGNATURE_CLASS).length > 0;
+        }
+
+        /**
+         * Body without the signature, for saving it as a mail format
+         * @param {string} html body
+         */
+        function withoutSignature(html) {
+            if (!mailSignature || !html) {
+                return html;
+            }
+            var $html = $("<div>").html(html);
+            var $sig = $html.find("." + SIGNATURE_CLASS);
+            if ($sig.length == 0) {
+                return html;
+            }
+            $sig.remove();
+            return $html.html();
+        }
+
+        /**
+         * Adds the signature of the sending mailbox: in a new mail below an empty line where the user types,
+         * in a reply or forward (the form opened with the quoted mail as body) above the quoted mail.
+         */
+        function loadSignature() {
+            $.ajax({
+                url: VIS.Application.contextUrl + "Email/GetSignature",
+                dataType: "json",
+                success: function (data) {
+                    if (!data || !$textAreakeno) {
+                        return;
+                    }
+                    mailSignature = data;
+                    var current = $textAreakeno.value();
+                    if (body != undefined && body != null && body != "") {
+                        $textAreakeno.value("<p><br></p>" + signatureBlock() + "<br>" + current);
+                    }
+                    else {
+                        $textAreakeno.value((current || "<p><br></p>") + signatureBlock());
+                    }
+                }
+            });
+        }
 
         function loadTextArea() {
             if (isEmail || !IsSyncEditor) {
@@ -594,6 +655,9 @@
                     if (body != undefined && body != null) {
                         $textAreakeno.value(body);
                     }
+                    if (isEmail) {
+                        loadSignature();
+                    }
                 }
                 catch (ex) {
                     console.log(ex);
@@ -636,7 +700,7 @@
                     //setTimeout(function () {
                     // IMPORTANT
 
-                    rteObj.appendTo(str[0]);                 
+                    rteObj.appendTo(str[0]);
 
                     if (VIS.Application.isRTL) {
                         rteObj.documentEditor.documentEditorSettings = { rtl: true };
@@ -694,7 +758,7 @@
                 rowsSingleView = _curtab.getRecords()[_curtab.getCurrentRow()];
 
                 // if To still holds the address we auto-filled earlier, clear it so it can be recalculated
-                
+
                 autoToEmail = "";
             }
             if (_curGC.singleRow && rowsSource.length == 0) {
@@ -717,7 +781,7 @@
                             // 2) only one email -> To field, not the checklist
                             var onlyEmail = $.trim(withEmail[0]["email"]);
                             if ($to && $to.length > 0 && $.trim($to.val()) == "") {
-                               // $to.val(onlyEmail);
+                                // $to.val(onlyEmail);
                                 $to.val(onlyEmail + ";");
                                 autoToEmail = onlyEmail;
                                 resizeAddressBox($to);
@@ -746,60 +810,60 @@
             }
         };
 
-       /* function loadEmails(refersh) {
-
-            if (refersh == true) {
-                //$bccChkList.empty();
-                // this is data source for multiView Records
-                rowsSource = _curGC.getSelectedRows();
-
-                // this is data source for single View Records
-                rowsSingleView = _curtab.getRecords()[_curtab.getCurrentRow()];
-            }
-            if (_curGC.singleRow && rowsSource.length == 0)//show records for single window
-            {
-                loademailforSingleView();
-            }
-            else {
-                if (rowsSource.length > 0) {
-                    var htm = '';
-                    for (var i = 0; i < rowsSource.length; i++) {
-
-                        // else {
-                        if (isEmail) {
-                            if (rowsSource[i]["email"] != null) {
-                                isEmail = true;
-                                var ID = rowsSource[i][_curtab.getKeyColumnName().toLower()];
-
-                                htm += '<li class="vis-list-li-bcc"  data-email="' + rowsSource[i]["email"] + '"><input data-currentrec="Y" data-recID="' + ID + '" id="' + self.windowNo + '_' + rowsSource[i]["email"] + '_CheckBoxList1" type="checkbox" value="' + rowsSource[i]["email"] + '" checked/><label class="vis-chcklist-label"  for="' + self.windowNo + '_' + rowsSource[i]["email"] + '_CheckBoxList1">' + rowsSource[i]["email"] + '(' + ID + ')</label></li>';
-                            }
-
-                        }
-                    }
-                    $bccChkList.append(htm);
-                    htm = null;
-                }
-                else {
-                    loademailforSingleView();
-                }
-            }
-            if (!refersh) {
-                $rightDiv.append($bccChkList);
-            }
-        };*/
+        /* function loadEmails(refersh) {
+ 
+             if (refersh == true) {
+                 //$bccChkList.empty();
+                 // this is data source for multiView Records
+                 rowsSource = _curGC.getSelectedRows();
+ 
+                 // this is data source for single View Records
+                 rowsSingleView = _curtab.getRecords()[_curtab.getCurrentRow()];
+             }
+             if (_curGC.singleRow && rowsSource.length == 0)//show records for single window
+             {
+                 loademailforSingleView();
+             }
+             else {
+                 if (rowsSource.length > 0) {
+                     var htm = '';
+                     for (var i = 0; i < rowsSource.length; i++) {
+ 
+                         // else {
+                         if (isEmail) {
+                             if (rowsSource[i]["email"] != null) {
+                                 isEmail = true;
+                                 var ID = rowsSource[i][_curtab.getKeyColumnName().toLower()];
+ 
+                                 htm += '<li class="vis-list-li-bcc"  data-email="' + rowsSource[i]["email"] + '"><input data-currentrec="Y" data-recID="' + ID + '" id="' + self.windowNo + '_' + rowsSource[i]["email"] + '_CheckBoxList1" type="checkbox" value="' + rowsSource[i]["email"] + '" checked/><label class="vis-chcklist-label"  for="' + self.windowNo + '_' + rowsSource[i]["email"] + '_CheckBoxList1">' + rowsSource[i]["email"] + '(' + ID + ')</label></li>';
+                             }
+ 
+                         }
+                     }
+                     $bccChkList.append(htm);
+                     htm = null;
+                 }
+                 else {
+                     loademailforSingleView();
+                 }
+             }
+             if (!refersh) {
+                 $rightDiv.append($bccChkList);
+             }
+         };*/
 
         function loademailforSingleView() {
             if (isEmail) {
-              //  var singleEmail = rowsSingleView ? rowsSingleView["email"] : null;
+                //  var singleEmail = rowsSingleView ? rowsSingleView["email"] : null;
                 if (rowsSingleView["email"] != null) {
                     isEmail = true;
                     var ID = rowsSingleView[_curtab.getKeyColumnName().toLower()];
 
                     $bccChkList.append('<li class="vis-list-li-bcc" data-email="' + rowsSingleView["email"] + '"><input id="' + self.windowNo + '_' + rowsSingleView["email"] + '_CheckBoxList1" type="checkbox" value="' + rowsSingleView["email"]
                         + '" checked /><label class="vis-chcklist-label" for="' + self.windowNo + '_' + rowsSingleView["email"] + '_CheckBoxList1">' + rowsSingleView["email"] + '(' + ID + ')</label></li>');
-                   /* if ($to && $to.length > 0 && $.trim($to.val()) == "") {
-                        $to.val(singleEmail);
-                    }*/
+                    /* if ($to && $to.length > 0 && $.trim($to.val()) == "") {
+                         $to.val(singleEmail);
+                     }*/
                 }
             }
         };
@@ -1241,7 +1305,7 @@
                     return;
                 }
 
-                
+
 
                 var subject = $subject.val();
                 var message = $txtArea.val();
@@ -1281,8 +1345,13 @@
                         $subject.val(response.Subject);
                         let editor = $txtArea.data("kendoEditor");
                         if (editor) {
+                            var keepSignature = hasSignature();
                             editor.value(""); // Set content in the rich text editor
                             let formattedMessage = "<p>" + response.Message.split(/\n{2,}/).join("</p><p>") + "</p>";
+                            if (keepSignature) {
+                                // The generated text replaces the body: the signature goes back below it
+                                formattedMessage = formattedMessage + signatureBlock();
+                            }
                             if (body != undefined && body != null) {
                                 formattedMessage = formattedMessage + "<br/> <br/>" + body;
                             }
@@ -1316,7 +1385,7 @@
             $AttacmentOption.css('height', '100%');
             var li = "<li class='vis-filesystem' value='0'>" + VIS.Msg.getMsg("FileSystem") + "</li> ";
             if (window.VADMS) {
-                li += "<li class='vis-dms' value='1'>" + VIS.Msg.getMsg("DMS") + "</li>"
+                li += "<li class='vis-dms' value='1'>" + VIS.Msg.getMsg("VIS_DMS") + "</li>"
             }
             $AttacmentOption.append(li);
             $root.append($AttacmentOption);
@@ -1640,10 +1709,8 @@
                         filesforAttachmentforNewAttachment.push(lstLatestFiles[itm].name);
                     }
 
-                    if (!hasScrollBar()) {
-                        $root.find('.vis-attach-content-wrap').height(83);
-
-                        $root.find('.vis-email-attachmentContainer').height(90);
+                    if (!hasMultipleAttachmentRows()) {
+                        fitAttachmentStrip();
                         if (callingFromOutsideofWindow) {
                             $root.find(".vis-Email-textarea-div").height($('.vis-Email-ContentArea').height() - ($('.vis-form-horizontal').height() + 30));
                         }
@@ -1698,12 +1765,7 @@
                 fileInfo.Size = file.size;
                 lstLatestFiles.push(file);
 
-                if (hasScrollBar()) {
-                    if ($root.find('.vis-email-attachmentContainer').height() == 90) {
-                        $root.find('.vis-email-attachmentContainer').height(155);
-                        $root.find('.vis-attach-content-wrap').height(145);
-                    }
-                }
+                fitAttachmentStrip();
 
             }
 
@@ -1725,26 +1787,39 @@
             }
         };
 
-        function hasScrollBar() {
+        // Are the attachment tiles on more than one row? Judged from where the tiles actually sit.
+        function hasMultipleAttachmentRows() {
+            var $tiles = dLAContent.children(0).children('.vis-attach-file-wrapla');
 
-
-            if (dLAContent.children(0).height() < 75) {
-
+            if ($tiles.length < 2) {
                 return false;
             }
-            else {
-                return true;
+            return $tiles.last()[0].offsetTop > $tiles.first()[0].offsetTop;
+        };
+
+        // Size the attachment strip from its tiles: one row keeps the default size (90 / 83 px); two or more rows
+        // get the taller one (155 / 145 px) and scroll beyond that. This replaces a test against a fixed 75px
+        // height, which one row of tiles could pass on some screens (font size, display scaling) - the strip then
+        // jumped to the tall size and showed blank space under one or two attachments.
+        function fitAttachmentStrip() {
+            var wrapHeight = 83;
+            var containerHeight = 90;
+
+            if (hasMultipleAttachmentRows()) {
+                wrapHeight = 145;
+                containerHeight = 155;
             }
+            else {
+                // a single row that is taller than the default (large fonts) is shown whole, not scrolled
+                var rowHeight = Math.min(Math.ceil(dLAContent.children(0).outerHeight(true)), 145);
 
-
-            ////if ($root.find('.attach-content-wrap')[0].scrollHeight > $root.find('.attach-content-wrap').height()) {
-            //if ($root.find('.attach-content-wrap')[0].scrollHeight > dLAContent.children(0).height()) {
-
-            //    return true;
-            //}
-            //else {
-            //    return false;
-            //}
+                if (rowHeight > wrapHeight) {
+                    containerHeight += rowHeight - wrapHeight;
+                    wrapHeight = rowHeight;
+                }
+            }
+            $root.find('.vis-attach-content-wrap').height(wrapHeight);
+            $root.find('.vis-email-attachmentContainer').height(containerHeight);
         };
 
         var getImageUrl = function (fileName) {
@@ -1973,7 +2048,7 @@
                         }
 
                         if (currentchunk <= totalChunks) {
-                            setProgressValue(parseInt((currentchunk / totalChunks) * 100)); 
+                            setProgressValue(parseInt((currentchunk / totalChunks) * 100));
                         }
                         window.setTimeout(function () {
                             TransferFile();
@@ -2036,7 +2111,8 @@
         function attachDynamicPF(e) {
 
             if (this.checked) {
-                $cmbPfFiletype.parent().show();
+                // File Format is always hidden; the print format is always sent as PDF
+                $cmbPfFiletype.parent().hide();
                 //in ase of dynmic mail, to, bccc and cc will be enabled only for single record.
                 //otherwise disable them.
 
@@ -2129,11 +2205,11 @@
                     processData: false,   // IMPORTANT for FormData
                     contentType: false,
                     success: function (html) {
-                        previewContent(html);   
+                        previewContent(html);
                     }
                 });
 
-                return;  
+                return;
             }
 
             var html = $textAreakeno.value();
@@ -2376,6 +2452,8 @@
 
                 // mailInfo.Body = $textAreakeno.value();
                 mailInfo.TableID = currentTable_ID;
+                // window the mail is sent from, names the print format attachment
+                mailInfo.WindowID = (_curtab != null) ? _curtab.getAD_Window_ID() : 0;
                 mailInfo.Recordids = '';
 
                 if (rowsSingleView != null) {
@@ -2520,7 +2598,7 @@
 
             var pfFiletype = 'X';// no Action
             if ($chkBSendPFasAtt.prop("checked")) {
-                pfFiletype = $cmbPfFiletype.val();
+                pfFiletype = 'P'; // always PDF (File Format field is hidden)
             }
 
 
@@ -2530,44 +2608,44 @@
             //    }
 
 
-                $bsyDiv[0].style.visibility = "visible";
-                var datainit = {
-                    mails: VIS.Utility.encodeText(mails), AD_User_ID: ctx.getAD_User_ID(), AD_Client_ID: ctx.getAD_Client_ID(),
-                    AD_Org_ID: ctx.getAD_Org_ID(), attachment_ID: attachmentID, fileNamesFornNewAttach: JSON.stringify(filesforAttachmentforNewAttachment),
-                    fileNamesForopenFormat: JSON.stringify(filesforAttachmentforOpenFormat), mailFormat: VIS.Utility.encodeText($textAreakeno.value()),
-                    notify: wantNotification, strDocAttach: VIS.context.getContext("DocumentAttachViaEmail_" + self.windowNo),
-                    /** tab panel- null check ** Dt: 05/07/2021 ** Modified By: Kumar **/
-                    AD_Process_ID: ((_curtab != null) ? _curtab.getAD_Process_ID() : 0), printformatfileType: pfFiletype
-                };
-                $.ajax({
-                    url: VIS.Application.contextUrl + "Email/SendMail",
-                    data: datainit,
-                    datatype: "json",
-                    type: "post",
-                    cache: false,
-                    async: true,
-                    success: function (data) {
-                        $bsyDiv[0].style.visibility = "hidden";
-                        var res = JSON.parse(data);
-                        if (res == "") {
-                            self.dispose();
-                            self = null;
-                            if (doc != null) {
-                                doc.dispose();
-                            }
-                            doc = null;
+            $bsyDiv[0].style.visibility = "visible";
+            var datainit = {
+                mails: VIS.Utility.encodeText(mails), AD_User_ID: ctx.getAD_User_ID(), AD_Client_ID: ctx.getAD_Client_ID(),
+                AD_Org_ID: ctx.getAD_Org_ID(), attachment_ID: attachmentID, fileNamesFornNewAttach: JSON.stringify(filesforAttachmentforNewAttachment),
+                fileNamesForopenFormat: JSON.stringify(filesforAttachmentforOpenFormat), mailFormat: VIS.Utility.encodeText($textAreakeno.value()),
+                notify: wantNotification, strDocAttach: VIS.context.getContext("DocumentAttachViaEmail_" + self.windowNo),
+                /** tab panel- null check ** Dt: 05/07/2021 ** Modified By: Kumar **/
+                AD_Process_ID: ((_curtab != null) ? _curtab.getAD_Process_ID() : 0), printformatfileType: pfFiletype
+            };
+            $.ajax({
+                url: VIS.Application.contextUrl + "Email/SendMail",
+                data: datainit,
+                datatype: "json",
+                type: "post",
+                cache: false,
+                async: true,
+                success: function (data) {
+                    $bsyDiv[0].style.visibility = "hidden";
+                    var res = JSON.parse(data);
+                    if (res == "") {
+                        self.dispose();
+                        self = null;
+                        if (doc != null) {
+                            doc.dispose();
                         }
-                        else {
-                            window.setTimeout(function () {
-
-                                VIS.ADialog.info(res);
-                                if (res.contains("MailSent")) {
-                                    VIS.context.setContext("DocumentAttachViaEmail_" + self.windowNo, "");
-                                }
-                            }, 2);
-                        }
+                        doc = null;
                     }
-                });
+                    else {
+                        window.setTimeout(function () {
+
+                            VIS.ADialog.info(res);
+                            if (res.contains("MailSent")) {
+                                VIS.context.setContext("DocumentAttachViaEmail_" + self.windowNo, "");
+                            }
+                        }, 2);
+                    }
+                }
+            });
 
 
             //});
@@ -2614,7 +2692,7 @@
                 html = $textAreakeno.value();
             }
 
-          
+
             if (html == null || html == "" || html == undefined || html.trim().length < 1) {
                 return;
             }
@@ -2696,7 +2774,7 @@
 
                 html = $textAreakeno.value();
             }
-            if (html == null || html == "" || html ==  undefined || html.trim().length < 1) {
+            if (html == null || html == "" || html == undefined || html.trim().length < 1) {
                 return;
             }
             var finalhtmls = '';
@@ -2889,8 +2967,8 @@
                                 // Clear Syncfusion document
                                 rteObj.documentEditor.openBlank();
                             } else {
-                                // Clear Kendo
-                                $textAreakeno.value('');
+                                // Clear Kendo; the signature stays unless the user had deleted it
+                                $textAreakeno.value(hasSignature() ? "<p><br></p>" + signatureBlock() : '');
                             }
 
                             selectedTemplateID = 0;
@@ -2909,15 +2987,15 @@
                 }
             }
 
-          
+
             $subject.val("");
 
             if (IsSyncEditor) {
                 // Syncfusion blank document
                 rteObj.documentEditor.openBlank();
             } else {
-                // Kendo blank document
-                $textAreakeno.value('');
+                // Kendo blank document; the signature stays unless the user had deleted it
+                $textAreakeno.value(hasSignature() ? "<p><br></p>" + signatureBlock() : '');
             }
 
             selectedTemplateID = 0;
@@ -3024,7 +3102,8 @@
                         });
                     }
                     else {
-                        $textAreakeno.value(selectedRow.MAILTEXT);
+                        // The format replaces the body; the signature goes back below it unless the user had deleted it
+                        $textAreakeno.value(selectedRow.MAILTEXT + (hasSignature() ? signatureBlock() : ""));
                     }
                 }
                 onOkOpentn = false;
@@ -3047,13 +3126,13 @@
                     data: formData,
                     processData: false,   // IMPORTANT for FormData
                     contentType: false,
-                    success: function (result) {                        
+                    success: function (result) {
                         text = result;
                     }
                 });
             }
             else {
-                text = $textAreakeno.value();
+                text = withoutSignature($textAreakeno.value()); // a format does not keep the signature
             }
 
             if (text != null && text.trim() != "" && text != undefined) {
@@ -3090,13 +3169,13 @@
                     data: formData,
                     processData: false,   // IMPORTANT for FormData
                     contentType: false,
-                    success: function (result) {                        
+                    success: function (result) {
                         text = result;    // HTML returned
                     }
                 });
             }
             else {
-                text = $textAreakeno.value();  // existing kendo
+                text = withoutSignature($textAreakeno.value());  // existing kendo; a format does not keep the signature
             }
 
             if (text != null && text != "" && text != undefined) {
@@ -3117,7 +3196,7 @@
             loadEmails(true); // Load emails
 
             loadFields(true); // Load Feilds and their bpartner's email IDS....
-          //  initEmailAutoComplete();  
+            //  initEmailAutoComplete();  
         };
 
         function cancel(e) {
@@ -3125,7 +3204,7 @@
             self = null;
         };
 
-        function saveFormat(id,text) {
+        function saveFormat(id, text) {
             var inputData = {
                 id: id,
                 AD_Client_ID: ctx.getAD_Client_ID(),
@@ -3181,10 +3260,10 @@
 
                 if (!$root.find('.vis-email-attachmentContainer').is(":visible")) {
                     $root.find(".vis-Email-textarea-div").height($root.height() - 180);
-                   
+
                 }
                 else {
-                    $root.find(".vis-Email-textarea-div").height($root.height() - 365);                    
+                    $root.find(".vis-Email-textarea-div").height($root.height() - 365);
                 }
 
 
@@ -3234,7 +3313,7 @@
                     }, 2);
                 }
                 mailInfo.Bcc.push(email);
-                 hasMail = true;
+                hasMail = true;
             }
             else if ($bccChkList != null && $bccChkList != undefined) {
                 if (Object.keys(source).indexOf("email") > -1 && selectedValues.indexOf(source['email']) > -1) {
@@ -3250,7 +3329,7 @@
                             return;
                         }, 2);
                     }
-                     mailInfo.Bcc.push(source['email']);
+                    mailInfo.Bcc.push(source['email']);
                     hasMail = true;
                 }
                 else if (!_curGC.singleRow == false && rowsSource.length == 1) {
@@ -3269,6 +3348,7 @@
             }
             mailInfo.Subject = sssub;  //done bcoz mail is not being sent if subject length is 0....
             mailInfo.TableID = currentTable_ID;
+            mailInfo.WindowID = (_curtab != null) ? _curtab.getAD_Window_ID() : 0;
             if (_curGC.singleRow == true && rowsSource.length == 0) {
                 mailInfo.Recordids = Record_ID;
             }
@@ -3293,13 +3373,13 @@
             }
             return mailInfo;
         };
-       /* function addRecipient(mailInfo, email) {
-            if (mailInfo.To == null || mailInfo.To.trim().length === 0) {
-                mailInfo.To = email;
-            } else {
-                mailInfo.Bcc.push(email);
-            }
-        }*/
+        /* function addRecipient(mailInfo, email) {
+             if (mailInfo.To == null || mailInfo.To.trim().length === 0) {
+                 mailInfo.To = email;
+             } else {
+                 mailInfo.Bcc.push(email);
+             }
+         }*/
         ///For Multi Row Selection
         function listofSelectedItems1(html, i) {
             var copyhtml = html;
@@ -3343,7 +3423,7 @@
         };
 
         ///For Single View Selection
-        function listofSelectedItems2(html) {   
+        function listofSelectedItems2(html) {
             var copyhtml = html;
             var retValues = {};
             while (copyhtml.indexOf("@@") > -1) {
@@ -3593,77 +3673,78 @@
 
         };
 
-       /* function initEmailAutoComplete() {
-            if (callingFromOutsideofWindow || !isEmail) return;
+        /* function initEmailAutoComplete() {
+             if (callingFromOutsideofWindow || !isEmail) return;
+ 
+             [$to, $cc, $bcc].forEach(function ($inp) {
+                 if (!$inp || $inp.length === 0) return;
+ 
+                 // already attached -> nothing to refresh, the source is remote
+                 if ($inp.data("kendoAutoComplete")) return;
+ 
+                 try {
+                     $inp.kendoAutoComplete({
+                         filter: "contains",
+                         minLength: 2,
+                         delay: 300,
+                         separator: "; ",
+                         clearButton: false,
+                         dataSource: {
+                             serverFiltering: true,
+                             transport: {
+                                 read: function (options) {
+                                     var f = options.data.filter;
+                                     var term = (f && f.filters && f.filters.length > 0) ? f.filters[0].value : "";
+ 
+                                     // 1) reference emails from the checklist (instant)
+                                     var local = getReferenceEmails().filter(function (e) {
+                                         return e.toLowerCase().indexOf(String(term).toLowerCase()) > -1;
+                                     });
+                                     var t = getTableInfo();
+                                     // 2) all other emails from the server
+                                     $.ajax({
+                                         url: VIS.Application.contextUrl + "Email/SearchEmails",
+                                         type: "POST",
+                                         datatype: "json",
+                                         cache: false,
+                                         *//*data: { term: term },*//*
+data: { term: term, tableName: t.tableName, tableID: t.tableID },
+success: function (data) {
+var remote = [];
+try {
+remote = (typeof data === "string") ? JSON.parse(data) : data;
+} catch (ex) { remote = []; }
+if (!$.isArray(remote)) remote = [];
 
-            [$to, $cc, $bcc].forEach(function ($inp) {
-                if (!$inp || $inp.length === 0) return;
-
-                // already attached -> nothing to refresh, the source is remote
-                if ($inp.data("kendoAutoComplete")) return;
-
-                try {
-                    $inp.kendoAutoComplete({
-                        filter: "contains",
-                        minLength: 2,
-                        delay: 300,
-                        separator: "; ",
-                        clearButton: false,
-                        dataSource: {
-                            serverFiltering: true,
-                            transport: {
-                                read: function (options) {
-                                    var f = options.data.filter;
-                                    var term = (f && f.filters && f.filters.length > 0) ? f.filters[0].value : "";
-
-                                    // 1) reference emails from the checklist (instant)
-                                    var local = getReferenceEmails().filter(function (e) {
-                                        return e.toLowerCase().indexOf(String(term).toLowerCase()) > -1;
-                                    });
-                                    var t = getTableInfo();
-                                    // 2) all other emails from the server
-                                    $.ajax({
-                                        url: VIS.Application.contextUrl + "Email/SearchEmails",
-                                        type: "POST",
-                                        datatype: "json",
-                                        cache: false,
-                                        *//*data: { term: term },*//*
-                                        data: { term: term, tableName: t.tableName, tableID: t.tableID },
-                                        success: function (data) {
-                                            var remote = [];
-                                            try {
-                                                remote = (typeof data === "string") ? JSON.parse(data) : data;
-                                            } catch (ex) { remote = []; }
-                                            if (!$.isArray(remote)) remote = [];
-
-                                            // merge, reference emails first, no duplicates
-                                            var seen = {};
-                                            var merged = [];
-                                            local.concat(remote).forEach(function (e) {
-                                                var key = String(e).toLowerCase();
-                                                if (!seen[key]) {
-                                                    seen[key] = true;
-                                                    merged.push(e);
-                                                }
-                                            });
-                                            options.success(merged);
-                                        },
-                                        error: function () {
-                                            options.success(local);
-                                        }
-                                    });
-                                }
-                            }
-                        }
-                    });
-                } catch (ex) {
-                    console.log("AutoComplete not available", ex);
-                }
-            });
-        }*/
-        // suggests addresses from the table this form was opened from in the To / Cc / Bcc boxes; ';' separates several addresses
+// merge, reference emails first, no duplicates
+var seen = {};
+var merged = [];
+local.concat(remote).forEach(function (e) {
+var key = String(e).toLowerCase();
+if (!seen[key]) {
+seen[key] = true;
+merged.push(e);
+}
+});
+options.success(merged);
+},
+error: function () {
+options.success(local);
+}
+});
+}
+}
+}
+});
+} catch (ex) {
+console.log("AutoComplete not available", ex);
+}
+});
+}*/
+        // suggests the addresses of the client's users (by e-mail, first, last or full name) in the To / Cc / Bcc boxes;
+        // ';' separates several addresses. Also without a record (new mail from the Inbox): the search does not need the table.
         function initAddressAutoComplete() {
-            if (!isEmail || currentTable_ID <= 0 || !$.fn.autocomplete) {
+            if (!isEmail || !$.fn.autocomplete) {
                 return;
             }
 
@@ -3695,7 +3776,7 @@
                     searchEmails(term, t.tableName, t.tableID, [], {
                         success: function (list) {
                             response($.grep(list, function (e) {
-                                return entered.indexOf(String(e).toLowerCase()) == -1;
+                                return entered.indexOf(suggestionAddress(e).toLowerCase()) == -1;
                             }));
                         }
                     });
@@ -3810,7 +3891,7 @@
                     var merged = [];
 
                     local.concat(remote).forEach(function (e) {
-                        var key = String(e).toLowerCase();
+                        var key = suggestionAddress(e).toLowerCase();
                         if (!seen[key]) {
                             seen[key] = true;
                             merged.push(e);
@@ -3823,6 +3904,10 @@
                     options.success(local);
                 }
             });
+        }
+        // the address of a suggestion: { label: "Full Name <address>", value: address } from the server, or a plain address
+        function suggestionAddress(e) {
+            return String(e && e.value != null ? e.value : e);
         }
         // returns window id / name of the window the mail form was opened from
         function getTableInfo() {

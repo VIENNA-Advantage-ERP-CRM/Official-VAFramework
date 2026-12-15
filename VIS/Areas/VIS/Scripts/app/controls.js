@@ -1938,9 +1938,13 @@
                 zoomQuery.setRecordCount(1);	//	guess
             }
 
-            var AD_Window_ID = 0;
+            // Zoom Logic: window picked from the selected record (e.g. Prospect vs Customer); 0 when the field has none
+            var AD_Window_ID = (self.mField != null && self.mField.getZoomWindowByLogic) ? self.mField.getZoomWindowByLogic(value) : 0;
+            if (AD_Window_ID > 0) {
+                // resolved by zoom logic
+            }
             // VIS0045 : Handle Zoom Issue on Combo when control used on Form
-            if (self.mField != null && self.mField.getZoomWindow_ID() > 0) {
+            else if (self.mField != null && self.mField.getZoomWindow_ID() > 0) {
                 AD_Window_ID = self.mField.getZoomWindow_ID();
             }
             else {
@@ -2398,6 +2402,8 @@
         // Variable for setting custom info window while creating search control.- added by Mohit.
         this.custInfoWin = null;
         this.isGenInfo = false;
+        // Tab whose fields the general info shows as columns (0 = the table's default window)
+        this.infoTabID = 0;
         var _TableName = null;
         var _KeyColumnName = null;
         this.infoMultipleIds = null;
@@ -3336,7 +3342,7 @@
                 }
                 else if (self.isGenInfo) {
                     InfoWindow = new VIS.infoGeneral(true, self.lookup.windowNo, text,
-                        tableName, _keyColumnName, self.isMultiKeyTextBox, wc, selectedIDs);
+                        tableName, _keyColumnName, self.isMultiKeyTextBox, wc, selectedIDs, self.infoTabID);
                 }
                 else {
                     //try get dynamic window
@@ -3528,8 +3534,12 @@
                 zoomQuery.setRecordCount(1);	//	guess
             }
 
-            var AD_Window_ID = 0;
-            if (self.mField != null && self.mField.getZoomWindow_ID() > 0) {
+            // Zoom Logic: window picked from the selected record (e.g. Prospect vs Customer); 0 when the field has none
+            var AD_Window_ID = (self.mField != null && self.mField.getZoomWindowByLogic) ? self.mField.getZoomWindowByLogic(value) : 0;
+            if (AD_Window_ID > 0) {
+                // resolved by zoom logic
+            }
+            else if (self.mField != null && self.mField.getZoomWindow_ID() > 0) {
                 AD_Window_ID = self.mField.getZoomWindow_ID();
             }
             else if (zoomWindow_ID && zoomWindow_ID > 0) {
@@ -3769,6 +3779,15 @@
     // Added by Bharat - To Open general info window while creating search control.
     VTextBoxButton.prototype.setIsGenInfo = function (IsGenInfo) {
         this.isGenInfo = IsGenInfo;
+    }
+
+    /**
+     * Tab whose grid fields the general info shows as columns, e.g. the screen picked by the user, when the table
+     * is used by several windows. Without it the columns come from the table's default window.
+     * @param {number} AD_Tab_ID tab of the same table; 0 = the table's default window
+     */
+    VTextBoxButton.prototype.setInfoTabID = function (AD_Tab_ID) {
+        this.infoTabID = VIS.Utility.Util.getValueOfInt(AD_Tab_ID);
     }
 
     //7. 

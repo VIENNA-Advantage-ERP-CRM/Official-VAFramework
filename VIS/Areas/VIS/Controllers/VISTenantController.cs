@@ -253,7 +253,9 @@ namespace VIS.Controllers
                 //  fixed IDs - the login check knows SuperUser as 100 too, whatever its search key
                 case SUPERUSER: sql = "SELECT AD_User_ID FROM AD_User WHERE AD_Client_ID=0 AND AD_User_ID=100"; break;
                 case SYSTEM: sql = "SELECT AD_User_ID FROM AD_User WHERE AD_Client_ID=0 AND AD_User_ID=0"; break;
+
                 case IDEASINCADMIN: sql = "SELECT MIN(AD_User_ID) FROM AD_User WHERE UPPER(Value)='IDEASINCADMIN'"; break;
+
                 default: return -1;
             }
             object id = DB.ExecuteScalar(sql);

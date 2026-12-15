@@ -297,7 +297,7 @@ namespace VIS.Models
                         FileStream attachmentStream = File.OpenRead(Path.Combine(HostingEnvironment.ApplicationPhysicalPath, rep.ReportFilePath));
                         BinaryReader binary = new BinaryReader(attachmentStream);
                         byte[] buffer = binary.ReadBytes((int)attachmentStream.Length);
-                        string printFileName = rep.ReportFilePath.Substring(rep.ReportFilePath.LastIndexOf('\\') + 1);
+                        string printFileName = GetPrintFileName(mails[j], rep.ReportFilePath.Substring(rep.ReportFilePath.LastIndexOf('\\') + 1));
                         sendmail.AddAttachment(buffer, printFileName);
                         // Stored with the sent mail too, so the Inbox and the history show it
                         _mAttachment.AddEntry(printFileName, buffer);
@@ -979,6 +979,91 @@ namespace VIS.Models
         }
 
         /// <summary>
+        /// Name of the print format attachment: ScreenName_DocumentNo (or Value)_BusinessPartner, each part only
+        /// when it exists: the window DisplayName in the login language (AD_Window_Trl when not the base language; else the table name), the record's DocumentNo or
+        /// else its Value (search key), and the name of its C_BPartner_ID. For several records in one file only the
+        /// screen name. The generated name is kept when nothing is found.
+        /// </summary>
+        /// <param name="mail">mail with window, table and record</param>
+        /// <param name="generatedName">temporary file name of the report</param>
+        /// <returns>file name with the extension of the report</returns>
+        private string GetPrintFileName(NewMailMessage mail, string generatedName)
+        {
+            try
+            {
+                List<string> parts = new List<string>();
+                string screenName = "";
+                if (mail.WindowID > 0)
+                {
+                    // DisplayName of the window; for a non-base login language its translation from AD_Window_Trl
+                    // one query: the translation (LEFT JOIN) when it exists, else the base window
+                    if (Env.IsBaseLanguage(ctx, "AD_Window"))
+                    {
+                        screenName = Util.GetValueOfString(DB.ExecuteScalar("SELECT COALESCE(w.DisplayName, w.Name) FROM AD_Window w WHERE w.AD_Window_ID=" + mail.WindowID));
+                    }
+                    else
+                    {
+                        screenName = Util.GetValueOfString(DB.ExecuteScalar("SELECT COALESCE(trl.Name, w.DisplayName) FROM AD_Window w"
+                            + " LEFT JOIN AD_Window_Trl trl ON (trl.AD_Window_ID = w.AD_Window_ID AND trl.AD_Language = '" + ctx.GetAD_Language() + "')"
+                            + " WHERE w.AD_Window_ID=" + mail.WindowID));
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(screenName) && mail.TableID > 0)
+                {
+                    screenName = Util.GetValueOfString(DB.ExecuteScalar("SELECT Name FROM AD_Table WHERE AD_Table_ID=" + mail.TableID));
+                }
+                if (!string.IsNullOrWhiteSpace(screenName))
+                {
+                    parts.Add(screenName.Trim());
+                }
+
+                string[] ids = (mail.Recordids ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                int recordID = ids.Length == 1 ? Util.GetValueOfInt(ids[0].Trim()) : 0;
+                if (recordID > 0 && mail.TableID > 0)
+                {
+                    PO po = MTable.GetPO(ctx, MTable.GetTableName(ctx, mail.TableID), recordID, null);
+                    if (po != null && po.Get_ID() == recordID)
+                    {
+                        string docNo = po.Get_ColumnIndex("DocumentNo") >= 0 ? Util.GetValueOfString(po.Get_Value("DocumentNo")) : "";
+                        if (string.IsNullOrWhiteSpace(docNo) && po.Get_ColumnIndex("Value") >= 0)
+                        {
+                            docNo = Util.GetValueOfString(po.Get_Value("Value"));
+                        }
+                        if (!string.IsNullOrWhiteSpace(docNo))
+                        {
+                            parts.Add(docNo.Trim());
+                        }
+                        int bpID = po.Get_ColumnIndex("C_BPartner_ID") >= 0 ? Util.GetValueOfInt(po.Get_Value("C_BPartner_ID")) : 0;
+                        if (bpID > 0)
+                        {
+                            string bpName = Util.GetValueOfString(DB.ExecuteScalar("SELECT Name FROM C_BPartner WHERE C_BPartner_ID=" + bpID));
+                            if (!string.IsNullOrWhiteSpace(bpName))
+                            {
+                                parts.Add(bpName.Trim());
+                            }
+                        }
+                    }
+                }
+                if (parts.Count == 0)
+                {
+                    return generatedName;
+                }
+
+                // characters a file name must not have, e.g. / in a document number
+                string name = string.Join("_", parts);
+                foreach (char c in Path.GetInvalidFileNameChars())
+                {
+                    name = name.Replace(c, '-');
+                }
+                return name + Path.GetExtension(generatedName);
+            }
+            catch (Exception)
+            {
+                return generatedName;
+            }
+        }
+
+        /// <summary>
         /// Enhancement to provide facility to attacht print format directlty for selected record
         /// </summary>
         /// <param name="tableID"></param>
@@ -1231,38 +1316,65 @@ namespace VIS.Models
             return Util.GetValueOfString(res);
         }
 
-        public List<string> SearchEmails(string term, string tableName, int tableID, Ctx ctx)
+        /// <summary>
+        /// Addresses for the To / Cc / Bcc boxes: users of the client whose e-mail, first name (Name), last name or full name
+        /// contains the typed text. Each suggestion shows "Full Name &lt;address&gt;" and inserts the address.
+        /// </summary>
+        public List<EmailSuggestion> SearchEmails(string term, string tableName, int tableID, Ctx ctx)
         {
-            var list = new List<string>();
+            var list = new List<EmailSuggestion>();
             // an empty term (To box right after "; ") returns the first addresses
             if (term == null)
                 term = "";
 
-            string sql = @"SELECT DISTINCT Email FROM AD_User
-                           WHERE Email IS NOT NULL AND UPPER(Email) LIKE UPPER(@term)
-                             AND IsActive = 'Y' AND AD_Client_ID = @clientId
-                           ORDER BY Email";
+            string sql = @"SELECT u.Email, TRIM(COALESCE(u.Name, N'') || ' ' || COALESCE(u.LastName, N'')) AS FullName
+                           FROM AD_User u
+                           WHERE u.Email IS NOT NULL AND u.IsActive = 'Y' AND u.AD_Client_ID = @clientId
+                             AND (UPPER(u.Email) LIKE @term1 OR UPPER(u.Name) LIKE @term2 OR UPPER(u.LastName) LIKE @term3
+                                  OR UPPER(TRIM(COALESCE(u.Name, N'') || ' ' || COALESCE(u.LastName, N''))) LIKE @term4)";
+            sql = MRole.GetDefault(ctx).AddAccessSQL(sql, "u", MRole.SQL_FULLYQUALIFIED, MRole.SQL_RO)
+                + " ORDER BY u.Email, u.Name";
+            // Oracle binds by position: one name per placeholder, in the order they appear in the SQL
+            string like = "%" + term.Trim().ToUpper() + "%";
             var param = new SqlParameter[]
             {
-                new SqlParameter("@term", "%" + term.Trim() + "%"),
-                new SqlParameter("@clientId", ctx.GetAD_Client_ID())
+                new SqlParameter("@clientId", ctx.GetAD_Client_ID()),
+                new SqlParameter("@term1", like),
+                new SqlParameter("@term2", like),
+                new SqlParameter("@term3", like),
+                new SqlParameter("@term4", like)
             };
 
             DataSet ds = DB.ExecuteDataset(sql, param);
             if (ds == null || ds.Tables.Count == 0)
                 return list;
 
+            // one suggestion per address (an address can belong to a login user and a contact);
             // cap the suggestions so a large client does not send thousands of rows per keystroke
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (DataRow dr in ds.Tables[0].Rows)
             {
                 string email = Util.GetValueOfString(dr["Email"]).Trim();
-                if (email.Length > 0)
-                    list.Add(email);
+                if (email.Length == 0 || !seen.Add(email))
+                    continue;
+                string fullName = Util.GetValueOfString(dr["FullName"]).Trim();
+                list.Add(new EmailSuggestion
+                {
+                    label = fullName.Length > 0 ? fullName + " <" + email + ">" : email,
+                    value = email
+                });
                 if (list.Count >= 100)
                     break;
             }
             return list;
         }
+    }
+
+    /// <summary>A To / Cc / Bcc suggestion: label shown in the list, value inserted in the box.</summary>
+    public class EmailSuggestion
+    {
+        public string label { get; set; }
+        public string value { get; set; }
     }
 
     public class NewMailMessage
@@ -1286,6 +1398,9 @@ namespace VIS.Models
         public bool IsHtml { get; set; }
 
         public int TableID { get; set; }
+
+        /// <summary>Window the mail is sent from, 0 when unknown.</summary>
+        public int WindowID { get; set; }
 
         //  public AttachmentInfo[] Attachments { get; set; }
 
