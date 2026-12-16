@@ -94,7 +94,8 @@ and record_id = " + _Record_ID;
 
                 if (searchText != "undefined" && searchText != null && searchText != "")
                 {
-                    strAppCount += " AND upper(ai.VA048_To) like upper('%" + searchText + "%')";
+                    // no "ai" alias in this count query (it was invalid SQL -> HTTP 500 for every non-empty search)
+                    strAppCount += " AND upper(VA048_To) like upper('%" + searchText + "%')";
                 }
             }
 
@@ -1380,6 +1381,17 @@ ON au.AD_User_ID=ai.createdby JOIN AD_Table adt ON adt.AD_Table_ID   =ai.AD_Tabl
         }
 
         /// <summary>
+        /// Created is stored in UTC. Return it as ISO-8601 with "Z" so the client converts it to
+        /// local time exactly like the History list does (raw string was shown as unlabelled UTC).
+        /// </summary>
+        private static string ToUtcIso(object created)
+        {
+            if (created == null || created == DBNull.Value)
+                return "";
+            return DateTime.SpecifyKind(Convert.ToDateTime(created), DateTimeKind.Utc).ToString("o");
+        }
+
+        /// <summary>
         /// when user click on sent mail record from histort form's Grid, then fetch its information like attachment, to , bccc etc...
         /// </summary>
         /// <param name="ID"></param>
@@ -1397,7 +1409,7 @@ ON au.AD_User_ID=ai.createdby JOIN AD_Table adt ON adt.AD_Table_ID   =ai.AD_Tabl
                 info.Title = Util.GetValueOfString(ds.Tables[0].Rows[0]["title"]);
                 info.To = Util.GetValueOfString(ds.Tables[0].Rows[0]["mailaddress"]);
                 info.From = Util.GetValueOfString(ds.Tables[0].Rows[0]["mailaddressfrom"]);
-                info.Date = Util.GetValueOfString(ds.Tables[0].Rows[0]["created"]);
+                info.Date = ToUtcIso(ds.Tables[0].Rows[0]["created"]);
                 info.Detail = Util.GetValueOfString(ds.Tables[0].Rows[0]["textmsg"]);
                 info.Bcc = Util.GetValueOfString(ds.Tables[0].Rows[0]["mailaddressbcc"]);
                 info.Cc = Util.GetValueOfString(ds.Tables[0].Rows[0]["mailaddresscc"]);
@@ -1440,7 +1452,7 @@ ON au.AD_User_ID=ai.createdby JOIN AD_Table adt ON adt.AD_Table_ID   =ai.AD_Tabl
                 info.Title = Util.GetValueOfString(ds.Tables[0].Rows[0]["title"]);
                 info.To = Util.GetValueOfString(ds.Tables[0].Rows[0]["mailaddress"]);
                 info.From = Util.GetValueOfString(ds.Tables[0].Rows[0]["mailaddressfrom"]);
-                info.Date = Util.GetValueOfString(ds.Tables[0].Rows[0]["created"]);
+                info.Date = ToUtcIso(ds.Tables[0].Rows[0]["created"]);
                 info.Detail = Util.GetValueOfString(ds.Tables[0].Rows[0]["textmsg"]);
                 info.Bcc = Util.GetValueOfString(ds.Tables[0].Rows[0]["mailaddressbcc"]);
                 info.Cc = Util.GetValueOfString(ds.Tables[0].Rows[0]["mailaddresscc"]);
@@ -1480,7 +1492,7 @@ ON au.AD_User_ID=ai.createdby JOIN AD_Table adt ON adt.AD_Table_ID   =ai.AD_Tabl
             if (ds != null && ds.Tables[0].Rows.Count > 0)
             {
                 info.Title = Util.GetValueOfString(ds.Tables[0].Rows[0]["title"]);
-                info.Date = Util.GetValueOfString(ds.Tables[0].Rows[0]["created"]);
+                info.Date = ToUtcIso(ds.Tables[0].Rows[0]["created"]);
                 info.Detail = Util.GetValueOfString(ds.Tables[0].Rows[0]["textmsg"]);
                 //info.Comments = Util.GetValueOfString(ds.Tables[0].Rows[0]["comments"]);
                 info.AD_Table_ID = Util.GetValueOfInt(ds.Tables[0].Rows[0]["ad_table_id"]);
@@ -1748,7 +1760,7 @@ ON au.AD_User_ID=ai.createdby JOIN AD_Table adt ON adt.AD_Table_ID   =ai.AD_Tabl
              "   Else " +
              "    '" + Msg.GetMsg(ctx, "Free", true) + "' " +
              "    End) as Status, " +
-             "     AI.ReminderInfo , nvl( ai.attendeeinfo,ai.Ad_User_ID) as attendeeinfo,  AI.RecurrenceInfo , " +
+             "     AI.ReminderInfo , COALESCE(ai.AttendeeInfo, CAST(ai.AD_User_ID AS VARCHAR(10))) as attendeeinfo,  AI.RecurrenceInfo , " +
              "     (  " +
              "     CASE AI.IsPrivate " +
              "       WHEN 'Y' " +

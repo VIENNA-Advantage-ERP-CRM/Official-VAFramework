@@ -416,9 +416,21 @@ namespace VIS.Models
             StringBuilder setActive = new StringBuilder();
             StringBuilder setInActive = new StringBuilder();
 
+            // groups ticked / being un-ticked in this request: a window another group still grants is not withdrawn
+            HashSet<int> ticked = new HashSet<int>();
+            HashSet<int> leaving = new HashSet<int>();
+            for (int i = 0; i < groups.Count; i++)
+            {
+                if (groups[i].IsAssignedToUser)
+                    ticked.Add(groups[i].AD_Group_ID);
+                else if (ds != null && ds.Tables[0].Select("AD_GroupInfo_ID=" + groups[i].AD_Group_ID).Length > 0)
+                    leaving.Add(groups[i].AD_Group_ID);
+            }
+
             for (int i = 0; i < groups.Count; i++)
             {
                 bool newGroupCreated = false;
+                bool reactivated = false;
                 if (groups[i].IsAssignedToUser)
                 {
                     if (ds != null && ds.Tables[0].Rows.Count > 0)      // if current group is assigned to role 
@@ -431,6 +443,7 @@ namespace VIS.Models
                                 setActive.Append(" OR ");
                             }
                             setActive.Append("(AD_GroupInfo_ID=" + groups[i].AD_Group_ID + " AND AD_Role_ID=" + AD_Role_ID + ")");
+                            reactivated = !"Y".Equals(Util.GetValueOfString(dr[0]["IsActive"]));
                         }
                         else
                         {
@@ -460,11 +473,13 @@ namespace VIS.Models
                 DataRow[] drr = ds.Tables[0].Select("AD_GroupInfo_ID=" + groups[i].AD_Group_ID);
                 if ((drr != null && drr.Length > 0) || newGroupCreated)     // update group's window/ form/process/workflow    OR      window Create new entry in window/ form/process/workflow
                 {
-                    ProvideWindowAccessToRole(groups[i].AD_Group_ID, AD_Role_ID, groups[i].IsAssignedToUser);
-                    ProvideFormAccessToRole(groups[i].AD_Group_ID, AD_Role_ID, groups[i].IsAssignedToUser);
-                    ProvideProcessAccessToRole(groups[i].AD_Group_ID, AD_Role_ID, groups[i].IsAssignedToUser);
-                    ProvideWidgetAccessToRole(groups[i].AD_Group_ID, AD_Role_ID, groups[i].IsAssignedToUser);
-                    ProvideWorkflowAccessToRole(groups[i].AD_Group_ID, AD_Role_ID, groups[i].IsAssignedToUser);
+                    // un-ticked: withdraw the group's own grants; newly ticked: grant; still ticked: only add missing access
+                    GroupAccessMode mode = !groups[i].IsAssignedToUser ? GroupAccessMode.Withdraw
+                        : (newGroupCreated || reactivated) ? GroupAccessMode.Grant : GroupAccessMode.AddMissing;
+                    foreach (GroupAccessType type in GetGroupAccessTypes())
+                    {
+                        ApplyGroupAccess(type, groups[i].AD_Group_ID, AD_Role_ID, mode, ticked, leaving);
+                    }
                 }
 
             }
@@ -498,397 +513,230 @@ namespace VIS.Models
             role.Save();
         }
 
-        /// <summary>
-        /// Assign/UnAssign windows from group to role
-        /// </summary>
-        /// <param name="AD_Group_ID"></param>
-        /// <param name="AD_Role_ID"></param>
-        /// <param name="grantAccess"></param>
-        private void ProvideWindowAccessToRole(int AD_Group_ID, int AD_Role_ID, bool grantAccess)
+        /* ------------------------------------------------------------------------------------------------
+         * Group -> role access (window, form, process, widget, workflow)                     (CODE_DEFECTS d-107)
+         *
+         * The access tables do not record where a row came from, and there is no column for it. A row counts
+         * as granted BY a group when its Created matches the role's AD_Role_Group.Created for that group:
+         * rows this code creates or (re)activates for a group are stamped with exactly that value, and rows
+         * made by the earlier code were created right after it (GROUP_GRANT_WINDOW_SECONDS).
+         * - Grant (group newly ticked): create missing access; re-activate inactive access (it granted nothing);
+         *   access that is already active (direct, or from another group) is never changed - no widening,
+         *   no narrowing of IsReadWrite.
+         * - AddMissing (group still ticked, saved again): only create missing access; nothing existing changes.
+         * - Withdraw (group un-ticked): only access granted by this group. When another group the role keeps
+         *   still contains the same item, the access stays and is handed over to that group; otherwise it is
+         *   deactivated. Direct access (or access from before the group was assigned) is never touched.
+         * ------------------------------------------------------------------------------------------------ */
+
+        private const int GROUP_GRANT_WINDOW_SECONDS = 120;
+
+        private enum GroupAccessMode { Grant, AddMissing, Withdraw }
+
+        /// <summary>One kind of access a group can carry to a role.</summary>
+        private class GroupAccessType
         {
-            //Added new checkbox Read write on Group Rights Window Tab to save access on group window. 
-            string sql = "SELECT AD_Window_ID, IsReadWrite, IsActive FROM AD_Group_Window WHERE IsActive='Y' AND AD_GroupInfo_ID=" + AD_Group_ID;
-            DataSet ds = DB.ExecuteDataset(sql);
-            List<int> groupWindowIDs = new List<int>();     // will contains all windows of group
-            Dictionary<int, bool> roleWindowIDsDictinary = new Dictionary<int, bool>();     // this will contain all windows access for current role...
-            Dictionary<int, WindowRole> groupWindowIDsDictinary = new Dictionary<int, WindowRole>();  // this will contain all windows access for current group...
-            string readwrite = "N", active = "N";
-            StringBuilder winIDs = new StringBuilder();
-            WindowRole _winRole = null;
-            if (ds != null && ds.Tables[0].Rows.Count > 0)
+            public string AccessTable;          // e.g. AD_Window_Access
+            public string GroupTable;           // e.g. AD_Group_Window
+            public string KeyColumn;            // e.g. AD_Window_ID
+            public bool HasReadWrite;           // access table has IsReadWrite (widget access has not)
+            public bool GroupLineReadWrite;     // group line carries its own IsReadWrite (windows)
+            public Func<int, int, bool, bool> Create;   // (record id, role id, read-write) => saved
+        }
+
+        private List<GroupAccessType> GetGroupAccessTypes()
+        {
+            return new List<GroupAccessType>
             {
-                for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
+                new GroupAccessType { AccessTable = "AD_Window_Access", GroupTable = "AD_Group_Window", KeyColumn = "AD_Window_ID",
+                    HasReadWrite = true, GroupLineReadWrite = true, Create = CreateWindowAccess },
+                new GroupAccessType { AccessTable = "AD_Form_Access", GroupTable = "AD_Group_Form", KeyColumn = "AD_Form_ID",
+                    HasReadWrite = true, Create = CreateFormAccess },
+                new GroupAccessType { AccessTable = "AD_Process_Access", GroupTable = "AD_Group_Process", KeyColumn = "AD_Process_ID",
+                    HasReadWrite = true, Create = CreateProcessAccess },
+                new GroupAccessType { AccessTable = "AD_Widget_Access", GroupTable = "AD_Group_Widget", KeyColumn = "AD_Widget_ID",
+                    HasReadWrite = false, Create = CreateWidgetAccess },
+                new GroupAccessType { AccessTable = "AD_Workflow_Access", GroupTable = "AD_Group_Workflow", KeyColumn = "AD_Workflow_ID",
+                    HasReadWrite = true, Create = CreateWorkflowAccess },
+            };
+        }
+
+        /// <summary>SQL value: the role's assignment time of a group (the provenance stamp)</summary>
+        private static string GroupStampSql(int AD_Group_ID, int AD_Role_ID)
+        {
+            return "(SELECT MAX(Created) FROM AD_Role_Group WHERE AD_Role_ID=" + AD_Role_ID + " AND AD_GroupInfo_ID=" + AD_Group_ID + ")";
+        }
+
+        /// <summary>
+        /// Apply one group's items of one access type to a role (see the block comment above).
+        /// </summary>
+        /// <param name="ticked">groups ticked in this request</param>
+        /// <param name="leaving">groups being un-ticked in this request</param>
+        private void ApplyGroupAccess(GroupAccessType t, int AD_Group_ID, int AD_Role_ID, GroupAccessMode mode,
+            HashSet<int> ticked, HashSet<int> leaving)
+        {
+            bool withdraw = mode == GroupAccessMode.Withdraw;
+
+            // group lines: active ones to grant; all of them to withdraw (a line deactivated later was still granted)
+            string sql = "SELECT " + t.KeyColumn + (t.GroupLineReadWrite ? ", IsReadWrite" : "") + " FROM " + t.GroupTable
+                + " WHERE AD_GroupInfo_ID=" + AD_Group_ID + (withdraw ? "" : " AND IsActive='Y'");
+            DataSet ds = DB.ExecuteDataset(sql);
+            if (ds == null || ds.Tables.Count == 0 || ds.Tables[0].Rows.Count == 0)
+                return;
+
+            Dictionary<int, bool> lines = new Dictionary<int, bool>();     // id -> read-write to grant
+            foreach (DataRow r in ds.Tables[0].Rows)
+            {
+                if (r[t.KeyColumn] == null || r[t.KeyColumn] == DBNull.Value)
+                    continue;
+                lines[Convert.ToInt32(r[t.KeyColumn])] = !t.GroupLineReadWrite || "Y".Equals(Util.GetValueOfString(r["IsReadWrite"]));
+            }
+            if (lines.Count == 0)
+                return;
+
+            // the role's current access to those items, with this group's assignment time
+            sql = "SELECT a." + t.KeyColumn + ", a.IsActive, a.Created, rg.Created AS GroupCreated FROM " + t.AccessTable + " a"
+                + " LEFT OUTER JOIN AD_Role_Group rg ON (rg.AD_Role_ID=a.AD_Role_ID AND rg.AD_GroupInfo_ID=" + AD_Group_ID + ")"
+                + " WHERE a.AD_Role_ID=" + AD_Role_ID + " AND a." + t.KeyColumn + " IN (" + string.Join(",", lines.Keys) + ")";
+            ds = DB.ExecuteDataset(sql);
+            Dictionary<int, DataRow> access = new Dictionary<int, DataRow>();
+            if (ds != null && ds.Tables.Count > 0)
+            {
+                foreach (DataRow r in ds.Tables[0].Rows)
+                    access[Convert.ToInt32(r[t.KeyColumn])] = r;
+            }
+
+            string where = " WHERE AD_Role_ID=" + AD_Role_ID + " AND " + t.KeyColumn + "=";
+            foreach (KeyValuePair<int, bool> line in lines)
+            {
+                DataRow row;
+                access.TryGetValue(line.Key, out row);
+                bool active = row != null && "Y".Equals(Util.GetValueOfString(row["IsActive"]));
+                string rw = line.Value ? "Y" : "N";
+
+                if (!withdraw)
                 {
-                    if (ds.Tables[0].Rows[i]["AD_Window_ID"] != null && ds.Tables[0].Rows[i]["AD_Window_ID"] != DBNull.Value)
+                    if (row == null)
                     {
-                        if (winIDs.Length > 0)
+                        // new access: from this group
+                        if (t.Create(line.Key, AD_Role_ID, line.Value))
                         {
-                            winIDs.Append(",");
+                            DB.ExecuteQuery("UPDATE " + t.AccessTable + " SET Created=" + GroupStampSql(AD_Group_ID, AD_Role_ID)
+                                + where + line.Key, null, null);
                         }
-                        winIDs.Append(ds.Tables[0].Rows[i]["AD_Window_ID"].ToString());
-                        groupWindowIDs.Add(Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Window_ID"]));
-                        _winRole = new WindowRole();
-                        _winRole.IsActive = ds.Tables[0].Rows[i]["IsActive"].ToString() == "Y" ? true : false;
-                        _winRole.IsReadWrite = ds.Tables[0].Rows[i]["IsReadWrite"].ToString() == "Y" ? true : false;
-                        groupWindowIDsDictinary[Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Window_ID"])] = _winRole;
                     }
+                    else if (!active && mode == GroupAccessMode.Grant)
+                    {
+                        // inactive access grants nothing: the group grants it now (and owns it)
+                        DB.ExecuteQuery("UPDATE " + t.AccessTable + " SET IsActive='Y'"
+                            + (t.HasReadWrite ? ", IsReadWrite='" + rw + "'" : "")
+                            + ", Created=" + GroupStampSql(AD_Group_ID, AD_Role_ID)
+                            + where + line.Key, null, null);
+                    }
+                    // active access: direct or another group's - left exactly as it is
+                    continue;
                 }
 
-                groupWindowIDs.Sort();
+                // withdraw: only active access this group granted
+                if (!active || !IsGrantedByGroup(row))
+                    continue;
 
-                // get windowsID from WIndow Access for current role and windows in group 
-                sql = "SELECT AD_Window_ID,IsReadWrite FROM AD_Window_Access WHERE AD_Role_ID=" + AD_Role_ID + " AND AD_Window_ID IN(" + winIDs.ToString() + ")";
-                ds = DB.ExecuteDataset(sql);
-                if (ds != null && ds.Tables[0].Rows.Count > 0)
+                int otherGroup = GetOtherGroupGranting(t, AD_Role_ID, AD_Group_ID, line.Key, ticked, leaving);
+                if (otherGroup > 0)
                 {
-                    for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
-                    {
-                        roleWindowIDsDictinary[Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Window_ID"])] = ds.Tables[0].Rows[i]["IsReadWrite"].ToString() == "Y" ? true : false;
-                    }
+                    // still granted by another group of the role: hand it over, keep the access
+                    DB.ExecuteQuery("UPDATE " + t.AccessTable + " SET Created=" + GroupStampSql(otherGroup, AD_Role_ID)
+                        + where + line.Key, null, null);
                 }
-
-                for (int i = 0; i < groupWindowIDs.Count(); i++)
+                else
                 {
-                    //Check Group window access need to update the access on Role window.
-                    _winRole = groupWindowIDsDictinary[groupWindowIDs[i]];
-                    if (_winRole.IsReadWrite)
-                        readwrite = "Y";
-                    else readwrite = "N";
-                    if (_winRole.IsActive)
-                        active = "Y";
-                    else active = "N";
-                    if (roleWindowIDsDictinary.ContainsKey(groupWindowIDs[i]))      // if Role window access already have current window then set window active/ inactive in window access.
-                    {
-                        //if (roleWindowIDsDictinary[groupWindowIDs[i]] != grantAccess)
-                        //{
-                        //wAccess.SetIsReadWrite(grantAccess);
-                        //bool savenew = wAccess.Save();                           
-                        if (grantAccess)
-                        {
-                            //update read write access from the groups right window 
-                            sql = "UPDATE AD_Window_Access Set IsReadWrite='" + readwrite + "',IsActive='" + active + "' WHERE AD_Window_ID=" + groupWindowIDs[i] + " AND AD_Role_ID=" + AD_Role_ID;
-                        }
-                        else
-                        {
-                            sql = "UPDATE AD_Window_Access Set IsReadWrite='N',IsActive='N' WHERE AD_Window_ID=" + groupWindowIDs[i] + " AND AD_Role_ID=" + AD_Role_ID;
-                        }
-                        DB.ExecuteQuery(sql, null, null);
-                        //}
-                    }
-                    else                // Else create new entry....
-                    {
-                        MWindow wind = new MWindow(ctx, groupWindowIDs[i], null);
-                        MWindowAccess wAccess = new MWindowAccess(wind, AD_Role_ID);
-                        wAccess.SetAD_Client_ID(ctx.GetAD_Client_ID());
-                        wAccess.SetAD_Org_ID(ctx.GetAD_Org_ID());
-                        wAccess.SetAD_Role_ID(AD_Role_ID);
-                        wAccess.SetAD_Window_ID(groupWindowIDs[i]);
-                        wAccess.SetIsActive(_winRole.IsActive);
-                        wAccess.SetIsReadWrite(_winRole.IsReadWrite); //update read write access from the groups right window 
-                        bool savenew = wAccess.Save();
-                    }
+                    DB.ExecuteQuery("UPDATE " + t.AccessTable + " SET IsActive='N'" + (t.HasReadWrite ? ", IsReadWrite='N'" : "")
+                        + where + line.Key, null, null);
                 }
             }
         }
 
-        /// <summary>
-        /// Assign/UnAssign Forms from group to role
-        /// </summary>
-        /// <param name="AD_Group_ID"></param>
-        /// <param name="AD_Role_ID"></param>
-        /// <param name="grantAccess"></param>
-        private void ProvideFormAccessToRole(int AD_Group_ID, int AD_Role_ID, bool grantAccess)
+        /// <summary>access row created (or stamped) by its group's assignment, not before it</summary>
+        private static bool IsGrantedByGroup(DataRow row)
         {
-            string sql = "SELECT AD_Form_ID from AD_Group_Form WHERE IsActive='Y' AND AD_GroupInfo_ID=" + AD_Group_ID;
-            DataSet ds = DB.ExecuteDataset(sql);
-            List<int> groupWindowIDs = new List<int>();
-            Dictionary<int, bool> roleWindowIDsDictinary = new Dictionary<int, bool>();
-            StringBuilder winIDs = new StringBuilder();
-            if (ds != null && ds.Tables[0].Rows.Count > 0)
-            {
-                for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
-                {
-                    if (ds.Tables[0].Rows[i]["AD_Form_ID"] != null && ds.Tables[0].Rows[i]["AD_Form_ID"] != DBNull.Value)
-                    {
-                        if (winIDs.Length > 0)
-                        {
-                            winIDs.Append(",");
-                        }
-                        winIDs.Append(ds.Tables[0].Rows[i]["AD_Form_ID"].ToString());
-                        groupWindowIDs.Add(Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Form_ID"]));
-                    }
-                }
-
-                groupWindowIDs.Sort();
-
-                sql = "SELECT AD_Form_ID,IsReadWrite FROM AD_Form_Access WHERE AD_Role_ID=" + AD_Role_ID + " AND AD_Form_ID IN(" + winIDs.ToString() + ")";
-                ds = DB.ExecuteDataset(sql);
-                if (ds != null && ds.Tables[0].Rows.Count > 0)
-                {
-                    for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
-                    {
-                        roleWindowIDsDictinary[Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Form_ID"])] = ds.Tables[0].Rows[i]["IsReadWrite"].ToString() == "Y" ? true : false;
-                    }
-                }
-
-                for (int i = 0; i < groupWindowIDs.Count(); i++)
-                {
-                    MForm wind = new MForm(ctx, groupWindowIDs[i], null);
-                    MFormAccess wAccess = new MFormAccess(wind, AD_Role_ID);
-                    if (roleWindowIDsDictinary.ContainsKey(groupWindowIDs[i]))
-                    {
-                        if (roleWindowIDsDictinary[groupWindowIDs[i]] != grantAccess)
-                        {
-                            //wAccess.SetIsReadWrite(grantAccess);
-                            //wAccess.Save();
-                            if (grantAccess)
-                            {
-                                sql = "UPDATE AD_Form_Access Set IsReadWrite='Y',IsActive='Y' WHERE AD_Form_ID=" + groupWindowIDs[i] + " AND AD_Role_ID=" + AD_Role_ID;
-                            }
-                            else
-                            {
-                                sql = "UPDATE AD_Form_Access Set IsReadWrite='N',IsActive='N' WHERE AD_Form_ID=" + groupWindowIDs[i] + " AND AD_Role_ID=" + AD_Role_ID;
-                            }
-                            DB.ExecuteQuery(sql, null, null);
-                        }
-                    }
-                    else
-                    {
-
-                        wAccess.SetAD_Client_ID(ctx.GetAD_Client_ID());
-                        wAccess.SetAD_Org_ID(ctx.GetAD_Org_ID());
-                        wAccess.SetAD_Role_ID(AD_Role_ID);
-                        wAccess.SetAD_Form_ID(groupWindowIDs[i]);
-                        wAccess.SetIsReadWrite(grantAccess);
-                        wAccess.Save();
-                    }
-                }
-            }
+            if (row["Created"] == DBNull.Value || row["GroupCreated"] == DBNull.Value)
+                return false;
+            double seconds = (Convert.ToDateTime(row["Created"]) - Convert.ToDateTime(row["GroupCreated"])).TotalSeconds;
+            return seconds >= 0 && seconds <= GROUP_GRANT_WINDOW_SECONDS;
         }
 
         /// <summary>
-        /// Assign/UnAssign process from group to role
+        /// Another group the role keeps after this request whose active line grants the same item; 0 if none.
         /// </summary>
-        /// <param name="AD_Group_ID"></param>
-        /// <param name="AD_Role_ID"></param>
-        /// <param name="grantAccess"></param>
-        private void ProvideProcessAccessToRole(int AD_Group_ID, int AD_Role_ID, bool grantAccess)
+        private int GetOtherGroupGranting(GroupAccessType t, int AD_Role_ID, int AD_Group_ID, int recordID,
+            HashSet<int> ticked, HashSet<int> leaving)
         {
-            string sql = "SELECT AD_Process_ID from AD_Group_Process WHERE IsActive='Y' AND AD_GroupInfo_ID=" + AD_Group_ID;
-            DataSet ds = DB.ExecuteDataset(sql);
-            List<int> groupWindowIDs = new List<int>();
-            Dictionary<int, bool> roleWindowIDsDictinary = new Dictionary<int, bool>();
-            StringBuilder winIDs = new StringBuilder();
-            if (ds != null && ds.Tables[0].Rows.Count > 0)
-            {
-                for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
-                {
-                    if (ds.Tables[0].Rows[i]["AD_Process_ID"] != null && ds.Tables[0].Rows[i]["AD_Process_ID"] != DBNull.Value)
-                    {
-                        if (winIDs.Length > 0)
-                        {
-                            winIDs.Append(",");
-                        }
-                        winIDs.Append(ds.Tables[0].Rows[i]["AD_Process_ID"].ToString());
-                        groupWindowIDs.Add(Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Process_ID"]));
-                    }
-                }
-
-                groupWindowIDs.Sort();
-
-                sql = "SELECT AD_Process_ID,IsReadWrite FROM AD_Process_Access WHERE AD_Role_ID=" + AD_Role_ID + " AND AD_Process_ID IN(" + winIDs.ToString() + ")";
-                ds = DB.ExecuteDataset(sql);
-                if (ds != null && ds.Tables[0].Rows.Count > 0)
-                {
-                    for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
-                    {
-                        roleWindowIDsDictinary[Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Process_ID"])] = ds.Tables[0].Rows[i]["IsReadWrite"].ToString() == "Y" ? true : false;
-                    }
-                }
-
-                for (int i = 0; i < groupWindowIDs.Count(); i++)
-                {
-                    MProcess wind = new MProcess(ctx, groupWindowIDs[i], null);
-                    MProcessAccess wAccess = new MProcessAccess(wind, AD_Role_ID);
-                    if (roleWindowIDsDictinary.ContainsKey(groupWindowIDs[i]))
-                    {
-                        if (roleWindowIDsDictinary[groupWindowIDs[i]] != grantAccess)
-                        {
-                            //wAccess.SetIsReadWrite(grantAccess);
-                            //wAccess.Save();
-                            if (grantAccess)
-                            {
-                                sql = "UPDATE AD_Process_Access Set IsReadWrite='Y',IsActive='Y' WHERE AD_Process_ID=" + groupWindowIDs[i] + " AND AD_Role_ID=" + AD_Role_ID;
-                            }
-                            else
-                            {
-                                sql = "UPDATE AD_Process_Access Set IsReadWrite='N',IsActive='N' WHERE AD_Process_ID=" + groupWindowIDs[i] + " AND AD_Role_ID=" + AD_Role_ID;
-                            }
-                            DB.ExecuteQuery(sql, null, null);
-                        }
-                    }
-                    else
-                    {
-
-                        wAccess.SetAD_Client_ID(ctx.GetAD_Client_ID());
-                        wAccess.SetAD_Org_ID(ctx.GetAD_Org_ID());
-                        wAccess.SetAD_Role_ID(AD_Role_ID);
-                        wAccess.SetAD_Process_ID(groupWindowIDs[i]);
-                        wAccess.SetIsReadWrite(grantAccess);
-                        wAccess.Save();
-                    }
-                }
-            }
+            List<int> excluded = new List<int>(leaving);
+            excluded.Add(AD_Group_ID);
+            string keep = ticked.Count > 0 ? " OR rg.AD_GroupInfo_ID IN (" + string.Join(",", ticked) + ")" : "";
+            string sql = "SELECT rg.AD_GroupInfo_ID FROM AD_Role_Group rg"
+                + " INNER JOIN " + t.GroupTable + " gl ON (gl.AD_GroupInfo_ID=rg.AD_GroupInfo_ID AND gl.IsActive='Y')"
+                + " WHERE rg.AD_Role_ID=" + AD_Role_ID + " AND gl." + t.KeyColumn + "=" + recordID
+                + " AND rg.AD_GroupInfo_ID NOT IN (" + string.Join(",", excluded) + ")"
+                + " AND (rg.IsActive='Y'" + keep + ")"
+                + " ORDER BY rg.Created";
+            return Util.GetValueOfInt(DB.ExecuteScalar(sql, null, null));
         }
 
-        /// <summary>
-        /// Assign/UnAssign widget from group to role
-        /// </summary>
-        /// <param name="AD_Group_ID"></param>
-        /// <param name="AD_Role_ID"></param>
-        /// <param name="grantAccess"></param>
-        private void ProvideWidgetAccessToRole(int AD_Group_ID, int AD_Role_ID, bool grantAccess)
+        private bool CreateWindowAccess(int AD_Window_ID, int AD_Role_ID, bool readWrite)
         {
-            string sql = "SELECT AD_Widget_ID from AD_Group_Widget WHERE IsActive='Y' AND AD_GroupInfo_ID=" + AD_Group_ID;
-            DataSet ds = DB.ExecuteDataset(sql);
-            List<int> groupWidgetIDs = new List<int>();
-            Dictionary<int, bool> roleWidgetIDsDictinary = new Dictionary<int, bool>();
-            StringBuilder widIDs = new StringBuilder();
-            if (ds != null && ds.Tables[0].Rows.Count > 0)
-            {
-                for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
-                {
-                    if (ds.Tables[0].Rows[i]["AD_Widget_ID"] != null && ds.Tables[0].Rows[i]["AD_Widget_ID"] != DBNull.Value)
-                    {
-                        if (widIDs.Length > 0)
-                        {
-                            widIDs.Append(",");
-                        }
-                        widIDs.Append(ds.Tables[0].Rows[i]["AD_Widget_ID"].ToString());
-                        groupWidgetIDs.Add(Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Widget_ID"]));
-                    }
-                }
-
-                groupWidgetIDs.Sort();
-
-                sql = "SELECT AD_Widget_ID,IsActive FROM AD_Widget_Access WHERE AD_Role_ID=" + AD_Role_ID + " AND AD_Widget_ID IN(" + widIDs.ToString() + ")";
-                ds = DB.ExecuteDataset(sql);
-                if (ds != null && ds.Tables[0].Rows.Count > 0)
-                {
-                    for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
-                    {
-                        roleWidgetIDsDictinary[Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Widget_ID"])] = ds.Tables[0].Rows[i]["IsActive"].ToString() == "Y" ? true : false;
-                    }
-                }
-
-                for (int i = 0; i < groupWidgetIDs.Count(); i++)
-                {
-                    MWidget wind = new MWidget(ctx, groupWidgetIDs[i], null);
-                    MWidgetAccess wAccess = new MWidgetAccess(wind, AD_Role_ID);
-                    if (roleWidgetIDsDictinary.ContainsKey(groupWidgetIDs[i]))
-                    {
-                        if (roleWidgetIDsDictinary[groupWidgetIDs[i]] != grantAccess)
-                        {
-                            //wAccess.SetIsReadWrite(grantAccess);
-                            //wAccess.Save();
-                            if (grantAccess)
-                            {
-                                sql = "UPDATE AD_Widget_Access Set IsActive='Y' WHERE AD_Widget_ID=" + groupWidgetIDs[i] + " AND AD_Role_ID=" + AD_Role_ID;
-                            }
-                            else
-                            {
-                                sql = "UPDATE AD_Widget_Access Set IsActive='N' WHERE AD_Widget_ID=" + groupWidgetIDs[i] + " AND AD_Role_ID=" + AD_Role_ID;
-                            }
-                            DB.ExecuteQuery(sql, null, null);
-                        }
-                    }
-                    else
-                    {
-
-                        wAccess.SetAD_Client_ID(ctx.GetAD_Client_ID());
-                        wAccess.SetAD_Org_ID(ctx.GetAD_Org_ID());
-                        wAccess.SetAD_Role_ID(AD_Role_ID);
-                        wAccess.SetAD_Widget_ID(groupWidgetIDs[i]);
-                        wAccess.SetIsActive(grantAccess);
-                        wAccess.Save();
-                    }
-                }
-            }
+            MWindowAccess wAccess = new MWindowAccess(new MWindow(ctx, AD_Window_ID, null), AD_Role_ID);
+            wAccess.SetAD_Client_ID(ctx.GetAD_Client_ID());
+            wAccess.SetAD_Org_ID(ctx.GetAD_Org_ID());
+            wAccess.SetAD_Role_ID(AD_Role_ID);
+            wAccess.SetAD_Window_ID(AD_Window_ID);
+            wAccess.SetIsActive(true);
+            wAccess.SetIsReadWrite(readWrite);   // from the group's window line
+            return wAccess.Save();
         }
 
-        /// <summary>
-        /// Assign/UnAssign workflow from group to role
-        /// </summary>
-        /// <param name="AD_Group_ID"></param>
-        /// <param name="AD_Role_ID"></param>
-        /// <param name="grantAccess"></param>
-        private void ProvideWorkflowAccessToRole(int AD_Group_ID, int AD_Role_ID, bool grantAccess)
+        private bool CreateFormAccess(int AD_Form_ID, int AD_Role_ID, bool readWrite)
         {
-            string sql = "SELECT AD_Workflow_ID from AD_Group_Workflow WHERE IsActive='Y' AND AD_GroupInfo_ID=" + AD_Group_ID;
-            DataSet ds = DB.ExecuteDataset(sql);
-            List<int> groupWindowIDs = new List<int>();
-            Dictionary<int, bool> roleWindowIDsDictinary = new Dictionary<int, bool>();
-            StringBuilder winIDs = new StringBuilder();
-            if (ds != null && ds.Tables[0].Rows.Count > 0)
-            {
-                for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
-                {
-                    if (ds.Tables[0].Rows[i]["AD_Workflow_ID"] != null && ds.Tables[0].Rows[i]["AD_Workflow_ID"] != DBNull.Value)
-                    {
-                        if (winIDs.Length > 0)
-                        {
-                            winIDs.Append(",");
-                        }
-                        winIDs.Append(ds.Tables[0].Rows[i]["AD_Workflow_ID"].ToString());
-                        groupWindowIDs.Add(Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Workflow_ID"]));
-                    }
-                }
+            MFormAccess fAccess = new MFormAccess(new MForm(ctx, AD_Form_ID, null), AD_Role_ID);
+            fAccess.SetAD_Client_ID(ctx.GetAD_Client_ID());
+            fAccess.SetAD_Org_ID(ctx.GetAD_Org_ID());
+            fAccess.SetAD_Role_ID(AD_Role_ID);
+            fAccess.SetAD_Form_ID(AD_Form_ID);
+            fAccess.SetIsReadWrite(readWrite);
+            return fAccess.Save();
+        }
 
-                groupWindowIDs.Sort();
+        private bool CreateProcessAccess(int AD_Process_ID, int AD_Role_ID, bool readWrite)
+        {
+            MProcessAccess pAccess = new MProcessAccess(new MProcess(ctx, AD_Process_ID, null), AD_Role_ID);
+            pAccess.SetAD_Client_ID(ctx.GetAD_Client_ID());
+            pAccess.SetAD_Org_ID(ctx.GetAD_Org_ID());
+            pAccess.SetAD_Role_ID(AD_Role_ID);
+            pAccess.SetAD_Process_ID(AD_Process_ID);
+            pAccess.SetIsReadWrite(readWrite);
+            return pAccess.Save();
+        }
 
-                sql = "SELECT AD_Workflow_ID,IsReadWrite FROM AD_workflow_Access WHERE AD_Role_ID=" + AD_Role_ID + " AND AD_Workflow_ID IN(" + winIDs.ToString() + ")";
-                ds = DB.ExecuteDataset(sql);
-                if (ds != null && ds.Tables[0].Rows.Count > 0)
-                {
-                    for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
-                    {
-                        roleWindowIDsDictinary[Convert.ToInt32(ds.Tables[0].Rows[i]["AD_Workflow_ID"])] = ds.Tables[0].Rows[i]["IsReadWrite"].ToString() == "Y" ? true : false;
-                    }
-                }
+        private bool CreateWidgetAccess(int AD_Widget_ID, int AD_Role_ID, bool readWrite)
+        {
+            MWidgetAccess wAccess = new MWidgetAccess(new MWidget(ctx, AD_Widget_ID, null), AD_Role_ID);
+            wAccess.SetAD_Client_ID(ctx.GetAD_Client_ID());
+            wAccess.SetAD_Org_ID(ctx.GetAD_Org_ID());
+            wAccess.SetAD_Role_ID(AD_Role_ID);
+            wAccess.SetAD_Widget_ID(AD_Widget_ID);
+            wAccess.SetIsActive(true);
+            return wAccess.Save();
+        }
 
-                for (int i = 0; i < groupWindowIDs.Count(); i++)
-                {
-                    MWorkflow wind = new MWorkflow(ctx, groupWindowIDs[i], null);
-                    MWorkflowAccess wAccess = new MWorkflowAccess(wind, AD_Role_ID);
-                    if (roleWindowIDsDictinary.ContainsKey(groupWindowIDs[i]))
-                    {
-                        if (roleWindowIDsDictinary[groupWindowIDs[i]] != grantAccess)
-                        {
-                            //wAccess.SetIsReadWrite(grantAccess);
-                            //wAccess.Save();
-                            if (grantAccess)
-                            {
-                                sql = "UPDATE AD_Workflow_Access Set IsReadWrite='Y',IsActive='Y' WHERE AD_Workflow_ID=" + groupWindowIDs[i] + " AND AD_Role_ID=" + AD_Role_ID;
-                            }
-                            else
-                            {
-                                sql = "UPDATE AD_Workflow_Access Set IsReadWrite='N',IsActive='N' WHERE AD_Workflow_ID=" + groupWindowIDs[i] + " AND AD_Role_ID=" + AD_Role_ID;
-                            }
-                            DB.ExecuteQuery(sql, null, null);
-                        }
-                    }
-                    else
-                    {
-
-                        wAccess.SetAD_Client_ID(ctx.GetAD_Client_ID());
-                        wAccess.SetAD_Org_ID(ctx.GetAD_Org_ID());
-                        wAccess.SetAD_Role_ID(AD_Role_ID);
-                        wAccess.SetAD_Workflow_ID(groupWindowIDs[i]);
-                        wAccess.SetIsReadWrite(grantAccess);
-                        wAccess.Save();
-                    }
-                }
-            }
+        private bool CreateWorkflowAccess(int AD_Workflow_ID, int AD_Role_ID, bool readWrite)
+        {
+            MWorkflowAccess wAccess = new MWorkflowAccess(new MWorkflow(ctx, AD_Workflow_ID, null), AD_Role_ID);
+            wAccess.SetAD_Client_ID(ctx.GetAD_Client_ID());
+            wAccess.SetAD_Org_ID(ctx.GetAD_Org_ID());
+            wAccess.SetAD_Role_ID(AD_Role_ID);
+            wAccess.SetAD_Workflow_ID(AD_Workflow_ID);
+            wAccess.SetIsReadWrite(readWrite);
+            return wAccess.Save();
         }
 
         /// <summary>

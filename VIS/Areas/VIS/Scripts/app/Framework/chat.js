@@ -8,8 +8,12 @@
         var $div = $('<div class="vis-chatdetailouterwrap"></div>');
         var $inputChat = $('<div class="d-flex flex-column vis-chatBoxInputWrap ">');
         var $textArea = $('<div><textarea  id="chatBox_textArea" rows="1" class="vis-chat-msgbox" /></textarea></div>');
+        // accessible name for screen readers (no visible label on the message box)
+        $textArea.find('#chatBox_textArea').attr('aria-label', VIS.Msg.getMsg("TypeMessage"));
         var $sendIconDiv = $('<div>');
-        var $sendIconButton = $('<button id="chatBox_sendicon" class="pull-right"><i title="' + VIS.Msg.getMsg("Send") + '"class="fa fa-paper-plane"></i></button>');
+        // name the button itself (not only its icon) so it is announced as "Send"
+        var $sendIconButton = $('<button type="button" id="chatBox_sendicon" class="pull-right"><i class="fa fa-paper-plane" aria-hidden="true"></i></button>')
+            .attr({ "title": VIS.Msg.getMsg("Send"), "aria-label": VIS.Msg.getMsg("Send") });
         var $showMoreIcon = $('<div class="vis-chat-showmore" style="display:none"><a class="vis-chat-arrowdown">' + VIS.Msg.getMsg("ShowMore") + '</a></div>');
         var $bsyDiv = $('<div id="chatBusyDiv" style="width:90%; display:none;" class="vis-busyindicatorouterwrap"><div id="busyDiv2Id"'
             + ' class= "vis-busyindicatorinnerwrap"><i class="vis-busyindicatordiv"></i></div ></div> ');
@@ -189,6 +193,8 @@
             ch.show();
             // events();
             ch.hidebuttons();
+            // Tab / Shift+Tab cycle through Close, message box, Send and message actions (Send no longer traps Tab)
+            ch.enableTabCycle();
         };
 
         this.dispose = function () {
