@@ -303,7 +303,16 @@
             if (!isEmail) {
                 $btnSavePdf = $('<i class="vis-email-btns vis vis-save-pdf" title="' + VIS.Msg.getMsg("SavePdf").replace('&', '') + '"></i>');
                 ///Manish 31/5/2016                                                                                                                                    
-                $btnNewLetter = $('<i class="vis-email-btns vis vis-new" title="' + VIS.Msg.getMsg("NewLetter").replace('&', '') + '" ></i>');
+                var newLetterLabel = VIS.Msg.getMsg("NewLetter").replace('&', '');
+                $btnNewLetter = $('<i class="vis-email-btns vis vis-new" role="button" tabindex="0"></i>')
+                    .attr({ "title": newLetterLabel, "aria-label": newLetterLabel })
+                    .on("keydown", function (e) {
+                        // keyboard access: Enter/Space act like a click
+                        if (e.keyCode == 13 || e.keyCode == 32) {
+                            e.preventDefault();
+                            $(this).trigger("click");
+                        }
+                    });
                 ///End 31/5/2016
                 $toolbarDiv.append($btnSavePdf).append($btnNewLetter);
             }
@@ -1205,12 +1214,13 @@
             });
             $AttacmentOption.on("click", "li", function (evt) {
                 evt.stopPropagation();
+                // stopPropagation keeps w2overlay's own hide from running, so close it (menu + backdrop) here
+                closeAttachOptionOverLay();
                 var value = $(this).attr("value");
                 if (parseInt(value) == 0) {
                     attachContainer(evt);
                 }
                 else if (parseInt(value) == 1) {
-                    $("#w2ui-overlay").hide();
                     if (doc != null && doc.GetDmsCloseOrNot()) {
                         VIS.ADialog.info('DMSAlreadyOpen');
                         return;
@@ -1389,11 +1399,43 @@
             }
             $AttacmentOption.append(li);
             $root.append($AttacmentOption);
-            $attachment.w2overlay($root.clone(true), { css: { height: '300px' } });
+            closeAttachOptionOverLay();
+            $attachment.w2overlay($root.clone(true), {
+                name: attachOverlayName,
+                css: { height: '300px' },
+                onShow: function () {
+                    // Escape closes the menu and its full-screen backdrop
+                    $(document).off('keydown.' + attachOverlayName).on('keydown.' + attachOverlayName, function (e) {
+                        if (e.keyCode == 27) {
+                            closeAttachOptionOverLay();
+                        }
+                    });
+                },
+                onHide: function () {
+                    $(document).off('keydown.' + attachOverlayName);
+                }
+            });
             $root.css("top", "395px");
             $AttacmentOption.load();
 
 
+        };
+
+        /* Close the attachment option menu AND its z-index 1001 backdrop (w2ui-overlay-main-*).
+           Safe to call when it is not open. */
+        var attachOverlayName = 'visEmailAttach';
+        function closeAttachOptionOverLay() {
+            var $menu = $('#w2ui-overlay-' + attachOverlayName);
+            if ($menu.length > 0) {
+                // mousedown on the menu sets keepOpen, which makes hide() a no-op once; clear it first
+                $menu.removeData('keepOpen');
+                if (typeof $menu[0].hide === 'function') {
+                    $menu[0].hide();
+                }
+            }
+            $('#w2ui-overlay-' + attachOverlayName).remove();
+            $('#w2ui-overlay-main-' + attachOverlayName).remove();
+            $(document).off('keydown.' + attachOverlayName);
         };
 
 
@@ -2661,7 +2703,6 @@
         }
 
         function saveAttachment(e) {
-            debugger;
             var subj = $subject.val();
 
             if (subj == null || subj == "" || subj.trim().length == 0) {
@@ -2741,6 +2782,9 @@
                     //A potentially dangerous Request.Form value was detected from the client
                     //VIS.ADialog.error("PotentiallyDangerous");
                     console.log(err);
+                    // Always release the loading mask so the user can correct the letter and continue
+                    $bsyDiv[0].style.visibility = "hidden";
+                    VIS.ADialog.error("LetterNotAttached");
                 }
             });
 
@@ -2858,6 +2902,11 @@
 
                     //mywindow.document.write('</body></html>');
                     return;
+                },
+                error: function (err) {
+                    console.log(err);
+                    $bsyDiv[0].style.visibility = "hidden";
+                    VIS.ADialog.error("LetterNotAttached");
                 }
             });
         };
@@ -3938,6 +3987,7 @@ console.log("AutoComplete not available", ex);
         };
 
         this.disposeComponent = function () {
+            closeAttachOptionOverLay();
             //this.frame = null;
             //this.windowNo = 0;
             ctx = null;

@@ -739,6 +739,10 @@ namespace VIS.Models
 
             byte[] docArray = null;
             StyleSheet style = new StyleSheet();
+            // HTMLWorker loads <img src> as a URL and throws on inline data: URIs (rich-text editor
+            // pastes images as base64) -> HTTP 500 on Save Attachment / Save Pdf. Decode them here.
+            Dictionary<string, object> providers = new Dictionary<string, object>();
+            providers[HTMLWorker.IMG_PROVIDER] = new DataUriImageProvider(PageSize.A4.Width - 72);
 
             using (var memoryStream = new MemoryStream())
             {
@@ -758,7 +762,7 @@ namespace VIS.Models
 
                     for (int i = 0; i < htmls.Count(); i++)
                     {
-                        var parsedHtmlElements = HTMLWorker.ParseToList(new StringReader(htmls[i]), style);
+                        var parsedHtmlElements = HTMLWorker.ParseToList(new StringReader(htmls[i]), style, providers);
                         foreach (var htmlElement in parsedHtmlElements)
                         {
                             //(((htmlElement as iTextSharp.text.pdf.PdfPTable).Rows[0] as iTextSharp.text.pdf.PdfPRow).GetCells())
@@ -1470,6 +1474,37 @@ namespace VIS.Models
         public DateTime latestModifiedDate { get; set; }
         public string folderKey { get; set; }
         public double TotalNoOfFileSize { get; set; }
+    }
+
+    /// <summary>
+    /// iTextSharp HTMLWorker image provider: decodes inline "data:image/...;base64,..." images that the
+    /// letter editor embeds, and scales any image down to the printable page width. Returns null for
+    /// ordinary URLs so HTMLWorker keeps its default loading.
+    /// </summary>
+    public class DataUriImageProvider : IImageProvider
+    {
+        private readonly float maxWidth;
+
+        public DataUriImageProvider(float maxWidth)
+        {
+            this.maxWidth = maxWidth;
+        }
+
+        public Image GetImage(string src, IDictionary<string, string> attrs, ChainedProperties chain, IDocListener doc)
+        {
+            if (string.IsNullOrEmpty(src) || !src.TrimStart().StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            string data = src.Trim();
+            int comma = data.IndexOf(',');
+            if (comma < 0 || data.Substring(0, comma).IndexOf(";base64", StringComparison.OrdinalIgnoreCase) < 0)
+                throw new ArgumentException("Unsupported inline image in letter: only base64 data URIs are supported.");
+
+            Image img = Image.GetInstance(Convert.FromBase64String(data.Substring(comma + 1)));
+            if (maxWidth > 0 && img.Width > maxWidth)
+                img.ScaleToFit(maxWidth, img.Height * (maxWidth / img.Width));
+            return img;
+        }
     }
 
 }

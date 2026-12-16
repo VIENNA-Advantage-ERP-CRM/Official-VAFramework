@@ -10,11 +10,40 @@ namespace VIS.Classes
 {
     public class QueryCollection
     {
-        static dynamic queryList = new ExpandoObject();
-        static IDictionary<string, object> IqueryList = (IDictionary<string, object>)queryList;
-        static bool isLoad = false;
+        /** client-id placeholder, filled per request in GetQuery (the list is shared by all tenants) */
+        private const string CLIENT_PLACEHOLDER = "@VIS_AD_Client_ID@";
 
-        private static void AddQueries(Ctx ctx)
+        /** published once, fully built; shared by all requests and read-only afterwards */
+        private static volatile Dictionary<string, string> queries = null;
+        private static readonly object loadLock = new object();
+
+        /// <summary>
+        /// Fully built query list. Built in a local object and published in one step under a lock,
+        /// so no request ever sees a half-filled list (was: shared ExpandoObject filled in place,
+        /// concurrent requests after app start got KeyNotFoundException e.g. for 'VIS_73').
+        /// </summary>
+        private static Dictionary<string, string> GetQueries()
+        {
+            Dictionary<string, string> list = queries;
+            if (list != null)
+                return list;
+            lock (loadLock)
+            {
+                if (queries == null)
+                {
+                    dynamic queryList = new ExpandoObject();
+                    AddQueries(queryList);
+                    Dictionary<string, string> built = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (KeyValuePair<string, object> kv in (IDictionary<string, object>)queryList)
+                        built[kv.Key] = kv.Value == null ? null : kv.Value.ToString();
+                    queries = built;
+                }
+                return queries;
+            }
+        }
+
+        /// <summary>Static query texts only: nothing user, tenant or request specific may be put in here.</summary>
+        private static void AddQueries(dynamic queryList)
         {
             queryList.VIS_1 = "SELECT dc.DocSubTypeSO FROM C_DocType dc INNER JOIN C_DocBaseType db on (dc.DocBaseType = db.DocBaseType)"
                             + " WHERE C_DocType_ID = @Param AND db.DocBaseType = 'SOO' AND dc.DocSubTypeSO IN ('WR','WI')";
@@ -575,7 +604,7 @@ namespace VIS.Classes
 
             queryList.VIS_159 = "SELECT CASE WHEN length( ad_userquery.name ) > 25 THEN substr( ad_userquery.name, 0, 25 ) || '...' ELSE ad_userquery.name END AS name, ad_userquery.name AS title, ad_userquery.code, ad_userquery.ad_userquery_id, ad_userquery.ad_user_id, ad_userquery.ad_tab_id, ad_userquery.ad_userquery_id AS AD_DefaultUserQuery_ID FROM AD_UserQuery AD_UserQuery WHERE AD_UserQuery.ad_userquery_id=@AD_UserQuery_ID ORDER BY upper( ad_userquery.name ), ad_userquery.ad_userquery_id";
 
-            queryList.VIS_160 = "SELECT VIS_AssignedRecordToUser_ID, Record_ID, AD_User_ID, CreatedBy FROM VIS_AssignedRecordToUser WHERE AD_Table_ID=@AD_Table_ID AND UPPER(Status) !='DNE' AND AD_Client_ID=" + ctx.GetAD_Client_ID();
+            queryList.VIS_160 = "SELECT VIS_AssignedRecordToUser_ID, Record_ID, AD_User_ID, CreatedBy FROM VIS_AssignedRecordToUser WHERE AD_Table_ID=@AD_Table_ID AND UPPER(Status) !='DNE' AND AD_Client_ID=" + CLIENT_PLACEHOLDER;
           
 
         }
@@ -583,16 +612,13 @@ namespace VIS.Classes
 
         public static string GetQuery(string code, Ctx ctx)
         {
-            if (IqueryList.Count <= 0)
+            if (code == null)
+                return code;
+            string result;
+            if (GetQueries().TryGetValue(code, out result) && result != null)
             {
-                AddQueries(ctx);
-                isLoad = true;
-            }
-
-            object result = ((IDictionary<string, object>)queryList)[code];
-            if (result != null)
-            {
-                return result.ToString().Replace("@Language_Translation@", Env.GetAD_Language(ctx));
+                return result.Replace("@Language_Translation@", Env.GetAD_Language(ctx))
+                             .Replace(CLIENT_PLACEHOLDER, ctx.GetAD_Client_ID().ToString());
             }
             return code;
         }

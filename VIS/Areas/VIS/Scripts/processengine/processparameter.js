@@ -1,5 +1,107 @@
 ﻿; (function (VIS, $) {
 
+    /**
+     * Info icon with the parameter's Description / Help (AD_Process_Para, translated), shared by the
+     * process parameter panel (ProcessParameter) and the popup ParameterDialog.
+     * Same as the window edit view (veditview.js): vis-ev-ctrlinfowrap / vis-info icon in the label, and a
+     * Bootstrap popover with title = Description, body = Help, opened by click (here also Enter / Space).
+     * Difference: the icon sits INSIDE the field, so a right/left popover (edit view default) lands on the
+     * input. Here it opens above the whole field (below when there is no room), arrow still on the icon.
+     * Only added when the parameter has a Description or Help.
+     */
+    VIS.ProcessParaHelp = {
+        /** @param label VLabel or null (checkbox, field-only) @param editor VEditor @param mField GridField */
+        attach: function (label, editor, mField) {
+            if (!mField || (!label && !editor))
+                return;
+            var desc = $.trim(mField.getDescription() || "");
+            var help = $.trim(mField.getHelp() || "");
+            if (desc.length == 0 && help.length == 0)
+                return;
+
+            // no title attribute: the native tooltip covered the input; Description is the popover title
+            var $icon = $('<span class="vis-ev-ctrlinfowrap vis-para-helpinfo" role="button" tabindex="0">')
+                .attr("aria-label", desc.length > 0 ? desc : mField.getHeader())
+                // position / visibility: CSS .vis-para-helpinfo (Controls.css)
+                .append('<i class="vis vis-info" aria-hidden="true"></i>');
+
+            var $ctrl = editor ? editor.getControl() : null;
+            if (label) {
+                label.getControl().append($icon);
+            }
+            else {
+                $ctrl.after($icon);   // checkbox: next to its own label
+            }
+
+            // icon shows only while this field is hovered (CSS .vis-para-hashelp), as in the edit view:
+            // input group in the process panel, table row in the popup dialog
+            var $hover = $icon.closest(".vis-input-wrap");
+            if ($hover.length == 0) $hover = $icon.closest("tr");
+            $hover.addClass("vis-para-hashelp");
+
+            // the field the popover must not cover: input group (process panel) or the control (popup dialog)
+            function fieldOf() {
+                var $f = $icon.closest(".vis-input-wrap");
+                if ($f.length == 0 && $ctrl) $f = $ctrl;
+                return $f;
+            }
+
+            $icon.popover({
+                trigger: "manual",
+                placement: "top",
+                boundary: "window",     // flip only at the screen edge, not at a small dialog's scroll area
+                container: "body",
+                html: false,
+                title: help.length > 0 ? desc : "",
+                content: help.length > 0 ? help : desc,
+                // keep the whole field visible: move the popover clear of the field, not just of the icon
+                offset: function (offsets) {
+                    var $f = fieldOf();
+                    if (!$f || $f.length == 0 || !offsets || !offsets.popper || !offsets.reference)
+                        return offsets;
+                    var top = $f.offset().top, bottom = top + $f.outerHeight(), gap = 10;
+                    if (offsets.popper.top <= offsets.reference.top)
+                        offsets.popper.top = top - offsets.popper.height - gap;    // above
+                    else
+                        offsets.popper.top = bottom + gap;                         // below (flipped)
+                    return offsets;
+                }
+            });
+
+            function toggle(e) {
+                e.preventDefault();
+                e.stopPropagation(); // don't let the label move focus into the control
+                $("span.vis-para-helpinfo").not($icon).popover("hide");
+                $icon.focus();
+                $icon.popover("toggle");
+            }
+            $icon.on("click", toggle)
+                .on("keydown", function (e) {
+                    if (e.keyCode == 13 || e.keyCode == 32) {
+                        toggle(e);
+                    }
+                    else if (e.keyCode == 27) {
+                        e.stopPropagation();   // close the popover, not the dialog
+                        $icon.popover("hide");
+                    }
+                })
+                .on("blur", function () {
+                    $icon.popover("hide");
+                });
+        },
+
+        /** remove the popovers and handlers inside a parameter container */
+        dispose: function ($container) {
+            if (!$container)
+                return;
+            $container.find("span.vis-para-helpinfo").each(function () {
+                $(this).off().popover("dispose");
+            });
+            $container.find(".vis-para-hashelp").removeClass("vis-para-hashelp");
+        }
+    };
+
+
 
     /**
     *	Parameter Dialog.
@@ -259,6 +361,7 @@
             $btnOK.off(VIS.Events.onTouchStartOrClick);
 
 
+            VIS.ProcessParaHelp.dispose($root);
             $root.dialog('destroy');
             $root.remove();
             self = null;
@@ -349,6 +452,7 @@
 
             this.vEditors.push(vEditor);                   //  add to Editors
             this.addFields(label, vEditor);
+            VIS.ProcessParaHelp.attach(label, vEditor, mField); // info icon with Description/Help
             if (i == 0 && vEditor) {
                 window.setTimeout(function ($this) {
                     $this.vEditors[0].setDefaultFocus(true);

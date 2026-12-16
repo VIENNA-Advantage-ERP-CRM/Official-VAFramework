@@ -2009,7 +2009,10 @@ namespace VAdvantage.Model
                                 {
                                     if (series.GetAlertLastRun() != null)
                                     {
-                                        if (DateTime.Parse(series.GetAlertLastRun().ToString()).ToString("dd/MM/YYYY") == DateTime.Now.ToString("dd/MM/YYYY"))
+                                        // same calendar day (incl. year). Was ToString("dd/MM/YYYY"): YYYY is not a .NET
+                                        // specifier (printed literally), so the year was ignored and the alert was skipped
+                                        // on the anniversary of its last run (CODE_DEFECTS d-172)
+                                        if (Convert.ToDateTime(series.GetAlertLastRun()).Date == DateTime.Now.Date)
                                         {
                                             continue;
                                         }

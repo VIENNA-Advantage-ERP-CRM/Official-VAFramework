@@ -186,7 +186,58 @@
 
     .vis-ad-w-p-vc-editview .vis-input-wrap .vis-ev-ctrlinfowrap {
         opacity: 0 !important;
+        /* This invisible span is the click target; the visible icon is the label's ::after glyph.
+           Its height was only its own <i>, so the glyph's lower edge (and top) fell on the bare label:
+           no pointer cursor and no popover there. Stretch it over the whole label, with a small margin. */
+        top: -2px;
+        bottom: -3px;
     }
+
+/* process parameter panel / popup parameter dialog: help icon only while the field is hovered (as in edit view),
+   while the icon has keyboard focus, or while its popover is open (Bootstrap sets aria-describedby then).
+   .vis-para-hashelp = the field's input group (panel) or table row (dialog), set by VIS.ProcessParaHelp */
+.vis-para-helpinfo {
+    opacity: 0;
+    transition: opacity .15s ease;
+}
+
+/* default (popup dialog label, checkbox): inline, right after the text */
+.vis-ev-ctrlinfowrap.vis-para-helpinfo {
+    position: relative;
+    top: 0;
+    left: 4px;
+    width: auto;
+    display: inline-flex;
+    pointer-events: auto; /* process labels are pointer-events:none */
+}
+
+/* process panel floating label: placed just OUTSIDE the label box, so the hidden icon does not widen the
+   label's background, which masks the field's border line (that left a visible gap in the border).
+   background: inherit = the label's mask, so the visible icon cuts the border the same way the label does. */
+.vis-input-wrap label > .vis-ev-ctrlinfowrap.vis-para-helpinfo {
+    position: absolute;
+    left: 100%;
+    top: 0;
+    bottom: 0;
+    margin-left: -0.2rem;
+    padding-right: 0.3rem;
+    background: inherit;
+}
+
+html[dir="rtl"] .vis-input-wrap label > .vis-ev-ctrlinfowrap.vis-para-helpinfo {
+    left: auto;
+    right: 100%;
+    margin-left: 0;
+    margin-right: -0.2rem;
+    padding-right: 0;
+    padding-left: 0.3rem;
+}
+
+.vis-para-hashelp:hover .vis-para-helpinfo,
+.vis-para-helpinfo:focus,
+.vis-para-helpinfo[aria-describedby] {
+    opacity: 1;
+}
 
     .vis-ad-w-p-vc-editview .vis-input-wrap:hover, .vis-ad-w-p-vc-editview .vis-input-wrap.focus, .vis-ad-w-p-vc-editview .vis-input-wrap.vis-ev-col-error, .vis-ad-w-p-vc-editview .vis-input-wrap:has(:focus) {
         border-bottom: 1px solid rgba(var(--v-c-primary), 1);
