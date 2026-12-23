@@ -938,12 +938,14 @@
     <Compile Include="Areas\VIS\Controllers\ValuePreferenceController.cs" />
     <Compile Include="Areas\VIS\Controllers\VController.cs" />
     <Compile Include="Areas\VIS\Controllers\VImageFormController.cs" />
+    <Compile Include="Areas\VIS\Controllers\VISTenantController.cs" />
     <Compile Include="Areas\VIS\Controllers\VSetupController.cs" />
     <Compile Include="Areas\VIS\Controllers\WFActivityController.cs" />
     <Compile Include="Areas\VIS\Controllers\WindowController.cs" />
     <Compile Include="Areas\VIS\Filters\AjaxAuthorizeAttribute.cs" />
     <Compile Include="Areas\VIS\Filters\AjaxSessionFilterAttribute.cs" />
     <Compile Include="Areas\VIS\Filters\AjaxValidateAntiForgeryTokenAttribute.cs" />
+    <Compile Include="Areas\VIS\Helpers\ApiAuthHelper.cs" />
     <Compile Include="Areas\VIS\Helpers\HomeHelper.cs" />
     <Compile Include="Areas\VIS\Helpers\JsonHelper.cs" />
     <Compile Include="Areas\VIS\Helpers\LoginHelper.cs" />
@@ -962,6 +964,7 @@
     <Compile Include="Areas\VIS\Models\HistoryDetailsDataModel.cs" />
     <Compile Include="Areas\VIS\Models\SurveyPanelModel.cs" />
     <Compile Include="Areas\VIS\Models\TemplateExcel.cs" />
+    <Compile Include="Areas\VIS\Models\TenantApiModels.cs" />
     <Compile Include="Areas\VIS\Models\TreeMaintenanceModel.cs" />
     <Compile Include="Areas\VIS\Models\UserPreferenceModel.cs" />
     <Compile Include="Areas\VIS\Models\VImageModel.cs" />

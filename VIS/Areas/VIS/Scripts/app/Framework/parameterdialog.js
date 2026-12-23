@@ -258,6 +258,7 @@
             $btnClose.off(VIS.Events.onTouchStartOrClick);
             $btnOK.off(VIS.Events.onTouchStartOrClick);
 
+            VIS.ProcessParaHelp.dispose($root);
             $root.dialog('destroy');
             $root.remove();
             self = null;
@@ -341,6 +342,7 @@
 
             this.vEditors.push(vEditor);                   //  add to Editors
             this.addFields(label, vEditor);
+            VIS.ProcessParaHelp.attach(label, vEditor, mField); // info icon with Description/Help
 
             if (mField.getIsRange()) {
                 this.addLine(); // add new line

@@ -95,6 +95,49 @@
             this.dispose();
         }
 
+        /**
+         * Opt-in keyboard focus cycle (call after show()).
+         * jQuery UI 1.10 wraps Tab only at ITS "first/last :tabbable", which can include elements the
+         * browser will not focus (visibility:hidden, hidden button pane...). Focus then sticks on the
+         * last real control (e.g. Chat Send). Here Tab/Shift+Tab move through the controls that can
+         * really take focus, in DOM order, wrapping at both ends.
+         */
+        this.enableTabCycle = function () {
+            if ($a == null) return;
+            var widget = $a.dialog('widget');
+
+            function focusables() {
+                return widget.find('a[href], button, input, select, textarea, [tabindex]').filter(function () {
+                    var el = this, $el = $(el);
+                    if (el.disabled || el.tabIndex < 0) return false;
+                    if (!$el.is(':visible') || $el.css('visibility') === 'hidden') return false;
+                    // also skip anything inside a hidden ancestor (visibility is inherited, display is not)
+                    return $el.parents().filter(function () {
+                        return $(this).css('display') === 'none';
+                    }).length === 0;
+                });
+            }
+
+            // capture phase: runs before jQuery UI's keydown handler on this same element
+            if (widget[0].visTabCycle) return;
+            widget[0].visTabCycle = true;
+            widget[0].addEventListener('keydown', function (e) {
+                if (e.keyCode !== 9 || e.altKey || e.ctrlKey || e.metaKey) return;
+                var list = focusables();
+                if (list.length === 0) return;
+                var idx = list.index(document.activeElement);
+                var step = e.shiftKey ? -1 : 1;
+                // try each candidate until focus really moves (guards against elements that refuse focus)
+                for (var n = 1; n <= list.length; n++) {
+                    var next = list[(((idx < 0 ? (step > 0 ? -1 : 0) : idx) + step * n) % list.length + list.length) % list.length];
+                    next.focus();
+                    if (document.activeElement === next) break;
+                }
+                e.preventDefault();
+                e.stopPropagation(); // keep jQuery UI's own Tab wrap from also running
+            }, true);
+        };
+
 
         this.show = function () {
             var styleCancel = "";

@@ -1,4 +1,18 @@
 ﻿(function (VIS, $) {
+
+    /* Keyboard access for icon/text anchors that act as buttons (no href, so not in Tab order):
+       focusable, announced as a button with a name, and Enter/Space trigger the click handler. */
+    function makeKeyboardButton($el, label) {
+        $el.attr({ "role": "button", "tabindex": "0", "aria-label": label })
+            .on("keydown", function (e) {
+                if (e.keyCode == 13 || e.keyCode == 32) {
+                    e.preventDefault();
+                    $(this).trigger("click");
+                }
+            });
+        return $el;
+    };
+
     function attachmentForm(windowNo, AD_Attachment_ID, AD_Table_ID, Record_ID, trxName, newRecord_ID,
         restrictUpload, isDMSAttachment,isViewOnly) {
         var tableName = "";
@@ -499,7 +513,10 @@
 
                     dflInputCtrlWrap.append(cmbFileLocation);
 
-                    var lblF = $("<label>").append(VIS.Msg.getMsg('FileLocation'));
+                    // associate the visible label with the select (unique per window)
+                    var fileLocationId = 'visAttachFileLocation_' + windowNo;
+                    cmbFileLocation.attr('id', fileLocationId);
+                    var lblF = $("<label>").attr('for', fileLocationId).append(VIS.Msg.getMsg('FileLocation'));
                     dflInputCtrlWrap.append(lblF);
 
 
@@ -532,6 +549,7 @@
                     // btnUpload.append($("<span class='plus-ico'>"));
                     // btnUpload.append(VIS.Msg.getMsg('Upload'));
 
+                    makeKeyboardButton(btnUpload, VIS.Msg.getMsg('SelectFile'));
                     dHeaderRight.append(btnUpload);
 
                     //open file dialog
@@ -678,6 +696,7 @@
                     //dfLeft.append(btnInsert);
 
                     var btnDeleteAll = $('<a  title="' + VIS.Msg.getMsg('DeleteAll') + '" class="vis-btn">').append(VIS.Msg.getMsg('DeleteAll'));
+                    makeKeyboardButton(btnDeleteAll, VIS.Msg.getMsg('DeleteAll'));
                     if(!isViewOnly)
                     dfLeft.append(btnDeleteAll);
                     btnDeleteAll.on('click', function () {
@@ -729,6 +748,7 @@
 
 
                     var btnCancel = $('<a title="' + VIS.Msg.getMsg('close') + '" class="vis-btn">').append(VIS.Msg.getMsg('close'));
+                    makeKeyboardButton(btnCancel, VIS.Msg.getMsg('close'));
                     btnCancel.on('click', function () {
                         if (selfi.onClose) {
                             selfi.onClose();
@@ -993,6 +1013,9 @@
             //dbtns.append(iframe);
 
             var btnDownload = $("<a href='javascript:void(0)'  class='vis-attach-ico' data-id='" + index + "'><i class='fa fa-long-arrow-down' aria-hidden='true'></i></a>");
+            // file-specific accessible names, so Download and Delete are distinguishable per file
+            var downloadLabel = VIS.Msg.getMsg("VIS_Download") + ": " + file.FileName;
+            btnDownload.attr({ "title": downloadLabel, "aria-label": downloadLabel });
             dbtns.append(btnDownload);
             btnDownload.on('click', function (event) {
                 // debugger;
@@ -1012,6 +1035,9 @@
             });
 
             var btnDelete = $("<a class='vis-attach-ico' data-id='" + index + "'><i class='vis vis-delete' aria-hidden='true'></i></a>");
+            var deleteLabel = VIS.Msg.getMsg("Delete") + ": " + file.FileName;
+            btnDelete.attr("title", deleteLabel);
+            makeKeyboardButton(btnDelete, deleteLabel); // no href: also make it focusable / Enter-Space
             if (!isViewOnly) { //if view only do-not add delete file
                 dbtns.append(btnDelete);
             }

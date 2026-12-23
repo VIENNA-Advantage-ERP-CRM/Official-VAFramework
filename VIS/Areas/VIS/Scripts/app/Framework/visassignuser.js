@@ -55,9 +55,17 @@
         var lookup = VIS.MLookupFactory.get(VIS.Env.getCtx(), windowNo, 212, VIS.DisplayType.Search, "AD_User_ID", 0, false, "AD_User.AD_Client_ID=" + VIS.Env.getCtx().getAD_Client_ID());
         colTableCtrl = new VIS.Controls.VTextBoxButton("AD_User_ID", false, false, true, VIS.DisplayType.Search, lookup);
         var $userButtonWrap = $('<div class="input-group-append">');
+        // Accessibility: associate the visible label with the textbox, and put the picker button in the
+        // Tab order with a name (the shared VTextBoxButton keeps it tabindex -1 for window grids).
+        var userLabel = VIS.Msg.getMsg('VIS_SearchUser');
+        var userInputId = 'VIS_AssignUser_' + windowNo;
+        colTableCtrl.getControl().attr('id', userInputId);
         $inputDiv.find('.vis-control-wrap').append(colTableCtrl.getControl())
-            .append('<label>' + VIS.Msg.getMsg('VIS_SearchUser') + '</label>');
-        $userButtonWrap.append(colTableCtrl.getBtn(0));
+            .append($('<label>').attr('for', userInputId).text(userLabel));
+        var $userPickerBtn = colTableCtrl.getBtn(0);
+        $userPickerBtn.attr({ 'tabindex': '0', 'type': 'button', 'title': userLabel, 'aria-label': userLabel });
+        $userPickerBtn.find('i').attr('aria-hidden', 'true');
+        $userButtonWrap.append($userPickerBtn);
         $inputDiv.append($userButtonWrap);
         var lowerDiv = $("<div class='vis-lowerDiv'>");
         bottomDiv = $("<div style='width: 100%;margin-top:10px'>");

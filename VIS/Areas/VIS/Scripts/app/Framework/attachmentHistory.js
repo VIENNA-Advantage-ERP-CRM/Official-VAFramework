@@ -151,6 +151,11 @@
                 data: { searchText: searchText, _AD_Table_ID: _AD_Table_ID, _Record_ID: _Record_ID },
                 success: function (data) {
                     historyCount = JSON.parse(data);
+                },
+                error: function (err) {
+                    // don't keep the previous search's count/pages when counting fails
+                    console.log(err);
+                    historyCount = 0;
                 }
             });
 
@@ -1477,7 +1482,6 @@
 
                         showSentMail(target.ID);
                         window.setTimeout(function () {
-                            showAppointmentInfo(target.ID);
                             erecid = target.ID;
                             isAppointment = false;
                             isCall = false;
@@ -1488,7 +1492,6 @@
 
                         showInboxMail(target.ID);
                         window.setTimeout(function () {
-                            showAppointmentInfo(target.ID);
                             erecid = target.ID;
                             isAppointment = false;
                             isCall = false;
@@ -1499,7 +1502,6 @@
 
                         showLetter(target.ID);
                         window.setTimeout(function () {
-                            showAppointmentInfo(target.ID);
                             erecid = target.ID;
                             isAppointment = false;
                             isCall = false;
@@ -1553,7 +1555,19 @@
                     , ds["EndDate"], ds["Allday"], "", ds["comments"], zoomID, ds["Subject"], ds["caname"], "", ds["AppointmentsInfo_ID"], strApp);
             }
             else {
+                // Details could not be loaded: clear every details pane so the previously
+                // selected record (e.g. a Letter) is not shown under this Appointment/Task.
+                if ($visattachhistoryrightcontentFormail != undefined) {
+                    $visattachhistoryrightcontentFormail.hide();
+                }
+                if ($visattachhistoryrightcontentForCall != undefined) {
+                    $visattachhistoryrightcontentForCall.hide();
+                }
+                if ($visattachhistoryrightcontentForAppoint != undefined) {
+                    $visattachhistoryrightcontentForAppoint.hide();
+                }
                 $bsyDiv[0].style.visibility = "hidden";
+                VIS.ADialog.error("NoRecordFound");
             }
 
             //});
@@ -1861,6 +1875,15 @@
         //
         var attachID = 0;
 
+        /* Server sends Created as ISO-8601 UTC; show it in the user's local time, same as the History list. */
+        function formatHistoryDate(date) {
+            if (!date) {
+                return "";
+            }
+            var d = new Date(date);
+            return isNaN(d.getTime()) ? date : d.toLocaleString();
+        };
+
         /**/
         function createRightPanelforLatter(IDS, title, to, from, date, detail, bcc, cc, comments, isMail, isLetter, attachInfo, zoomID, recID) {
             if ($visattachhistoryrightcontentForAppoint != undefined) {
@@ -1877,7 +1900,7 @@
                 $bcc = $('<p>' + VIS.Utility.encodeText(bcc) + '</p>');
                 $cc = $('<p>' + VIS.Utility.encodeText(cc) + '</p>');
                 $from = $(' <p>' + VIS.Utility.encodeText(from) + '</p>');
-                $date = $('<p>' + VIS.Utility.encodeText(date) + '</p>');
+                $date = $('<p>' + VIS.Utility.encodeText(formatHistoryDate(date)) + '</p>');
                 $emaildropdown = $('<a class="vis-attachhistory-email-dropdown fa fa-ellipsis-v" tabindex=""></a>');
 
 
@@ -2058,7 +2081,7 @@
                     $zoomIcon.show();
                 }
 
-                $date.text(VIS.Utility.encodeText(date));
+                $date.text(VIS.Utility.encodeText(formatHistoryDate(date)));
 
                 if (attachInfo != undefined && attachInfo.length > 0) {
                     $ulAttach.empty();

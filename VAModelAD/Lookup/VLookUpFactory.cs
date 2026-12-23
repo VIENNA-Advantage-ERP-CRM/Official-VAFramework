@@ -643,6 +643,11 @@ namespace VAdvantage.Classes
                     string embeddedSQL = GetLookup_TableEmbed(language, ldc.ColumnName, tableName, ldc.AD_Ref_Val_ID);
                     embedSQL.Append("NVL((").Append(embeddedSQL).Append("),'')");
                 }
+                //  Special lookups (Attribute Set Instance, General Attribute, Locator, Account, Location)
+                else if (GetLookup_SpecialEmbed(ldc.DisplayType, ldc.ColumnName, tableName) != null)
+                {
+                    embedSQL.Append("NVL((").Append(GetLookup_SpecialEmbed(ldc.DisplayType, ldc.ColumnName, tableName)).Append("),'')");
+                }
 
                 //  number
                 else if (DisplayType.IsNumeric(ldc.DisplayType) || DisplayType.IsID(ldc.DisplayType))
@@ -673,6 +678,37 @@ namespace VAdvantage.Classes
             return embedSQL.ToString();
         }
 
+
+        /// <summary>
+        /// Embedded display SQL for special lookups (PAttribute, GAttribute, Locator, Account, Location)
+        /// used as identifier columns, so their text is shown instead of the ID.
+        /// Display text matches the window grid (VISLogic CommonModel).
+        /// </summary>
+        /// <param name="displayType">display type of the identifier column</param>
+        /// <param name="columnName">identifier column name in the base table</param>
+        /// <param name="baseTable">base table name</param>
+        /// <returns>SELECT sql, or null if the display type is not a special lookup</returns>
+        private static string GetLookup_SpecialEmbed(int displayType, string columnName, string baseTable)
+        {
+            string table, key, display;
+            if (displayType == DisplayType.PAttribute)
+            { table = "M_AttributeSetInstance"; key = "M_AttributeSetInstance_ID"; display = "sx.Description"; }
+            else if (displayType == DisplayType.GAttribute)
+            { table = "C_GenAttributeSetInstance"; key = "C_GenAttributeSetInstance_ID"; display = "sx.Description"; }
+            else if (displayType == DisplayType.Locator)
+            { table = "M_Locator"; key = "M_Locator_ID"; display = "sx.Value"; }
+            else if (displayType == DisplayType.Account)
+            { table = "C_ValidCombination"; key = "C_ValidCombination_ID"; display = "sx.Description"; }
+            else if (displayType == DisplayType.Location)
+            { table = "C_Location"; key = "C_Location_ID"; display = "Get_Location(sx.C_Location_ID)"; }  // DB function, full address
+            else
+                return null;
+
+            // alias avoids clashing with the outer table; join on the actual column name,
+            // since it is not always the key name (e.g. M_AttributeSetInstanceTo_ID)
+            return "SELECT " + display + " FROM " + table + " sx WHERE sx." + key
+                + "=" + baseTable + "." + columnName;
+        }
 
         /// <summary>
         /// Check Table Is Translatation type or not
@@ -830,6 +866,12 @@ namespace VAdvantage.Classes
                     string embeddedSQL = GetLookup_TableEmbed(language, ldc.ColumnName, tableName, ldc.AD_Ref_Val_ID);
                     if (embeddedSQL != null)
                         displayColumn.Append("(").Append(embeddedSQL).Append(")");
+                }
+
+                //  Special lookups (Attribute Set Instance, General Attribute, Locator, Account, Location)
+                else if (GetLookup_SpecialEmbed(ldc.DisplayType, ldc.ColumnName, tableName) != null)
+                {
+                    displayColumn.Append("(").Append(GetLookup_SpecialEmbed(ldc.DisplayType, ldc.ColumnName, tableName)).Append(")");
                 }
 
                 //  number
@@ -1006,6 +1048,12 @@ namespace VAdvantage.Classes
                     string embeddedSQL = GetLookup_TableEmbed(language, ldc.ColumnName, tableName, ldc.AD_Ref_Val_ID);
                     if (embeddedSQL != null)
                         displayColumn.Append("(").Append(embeddedSQL).Append(")");
+                }
+
+                //  Special lookups (Attribute Set Instance, General Attribute, Locator, Account, Location)
+                else if (GetLookup_SpecialEmbed(ldc.DisplayType, ldc.ColumnName, tableName) != null)
+                {
+                    displayColumn.Append("(").Append(GetLookup_SpecialEmbed(ldc.DisplayType, ldc.ColumnName, tableName)).Append(")");
                 }
 
                 //  number
