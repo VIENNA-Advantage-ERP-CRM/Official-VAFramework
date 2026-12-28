@@ -735,51 +735,25 @@ namespace VAdvantage.WF
 
         //Thread worker = null;
         /// <summary>
-        /// Start Workflow and Wait for completion.
+        /// Start Workflow, run it to its end (or to a waiting step) and set the result message.
         /// </summary>
         /// <param name="pi">process info with Record_ID record for the workflow</param>
         /// <returns>process</returns>
         public MWFProcess StartWait(ProcessInfo pi)
         {
-            const int SLEEP = 500;		//	1/2 sec
-            const int MAXLOOPS = 160;// 50;// 30;		//	15 sec
-            //
             MWFProcess process = Start(pi);
             if (process == null)
                 return null;
 
-            //Causes the currently executing thread object to temporarily pause 
-            //and allow other threads to execute. 
-            //Thread.yield();
-            Thread.Sleep(0);
-
+            //	Start() runs all activities on this thread, so the state is final here. Waiting for it to change
+            //	(formerly 80 sec) only held the request open.
             StateEngine state = process.GetState();
-            //worker = new Thread(new ThreadStart(process.Run));
-            //worker.Start();
-            int loops = 0;
-            while (!state.IsClosed() && !state.IsSuspended() && !state.IsBackground())
+            if (!state.IsClosed() && !state.IsSuspended() && !state.IsBackground())
             {
-                if (loops > MAXLOOPS)
-                {
-                    // MessageBox.Show("Timeout after sec " + ((SLEEP * MAXLOOPS) / 1000));
-                    pi.SetSummary(Msg.GetMsg(GetCtx(), "ProcessRunning", true));
-                    pi.SetIsTimeout(true);
-                    return process;
-                }
-                try
-                {
-                    Thread.Sleep(SLEEP);
-                    loops++;
-                }
-                catch (Exception e)
-                {
-                    log.Log(Level.SEVERE, "Interrupted", e);
-                    pi.SetSummary("Interrupted");
-                    return process;
-                }
-                //Thread.yield();
-                Thread.Sleep(0);
-                state = process.GetState();
+                log.Warning("Workflow not closed after its run: " + process);
+                pi.SetSummary(Msg.GetMsg(GetCtx(), "ProcessRunning", true));
+                pi.SetIsTimeout(true);
+                return process;
             }
             String summary = process.GetProcessMsg();
 

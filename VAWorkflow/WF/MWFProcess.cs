@@ -35,6 +35,10 @@ namespace VAdvantage.WF
         private PO _po = null;
         /** Message from Activity		*/
         private String _processMsg = null;
+        /** State of the last activity whose outgoing transitions all did not apply (null = none) */
+        private String _noNextState = null;
+        /** Running branches of a split that still has further transitions to check */
+        private int _openSplits = 0;
 
         //Thread thred;
 
@@ -296,6 +300,13 @@ namespace VAdvantage.WF
                 SetTextMsg("No Active Processed found");
                 closedState = WFSTATE_Terminated;
             }
+            //	An activity ended the flow because none of its transitions applied: close like after an end node,
+            //	but only when no other branch is open or can still be started. Without this the process stayed
+            //	Running for ever and the document stayed locked.
+            if (closedState == null && _noNextState != null && _openSplits == 0
+                && !_state.IsClosed() && !_state.IsBackground()
+                && GetActivities(true, true).Length == 0)
+                closedState = _noNextState;
             if (closedState != null)
             {
                 if (closedState == StateEngine.STATE_BACKGROUND)
@@ -342,7 +353,8 @@ namespace VAdvantage.WF
         /// </summary>
         /// <param name="last">last activity</param>
         /// <param name="activities">all activities</param>
-        /// <returns>true if there is a next activity</returns>
+        /// <returns>false if the node has no transitions (end node); otherwise true, also when no transition applied:
+        /// CheckActivities then closes the process once no other branch is open</returns>
         private bool StartNext(MWFActivity last, MWFActivity[] activities)
         {
             log.Config("Last=" + last);
@@ -368,6 +380,7 @@ namespace VAdvantage.WF
 
             //	Start next activity
             String split = last.GetNode().GetSplitElement();
+            bool started = false;
             for (int i = 0; i < transitions.Length; i++)
             {
                 //	Is this a valid transition?
@@ -382,13 +395,33 @@ namespace VAdvantage.WF
                 //thred = new Thread(new ThreadStart(activity.Run));
                 //thred.CurrentCulture = Utility.Env.GetLanguage(Utility.Env.GetContext()).GetCulture(Utility.Env.GetLoginLanguage(Utility.Env.GetContext()).GetAD_Language());
                 //thred.CurrentUICulture = Utility.Env.GetLanguage(Utility.Env.GetContext()).GetCulture(Utility.Env.GetLoginLanguage(Utility.Env.GetContext()).GetAD_Language());
-                activity.Run();
+                started = true;
+                //	Run() also runs everything behind the new activity. While transitions of this split are left to
+                //	check, that branch must not close the process.
+                bool moreToCheck = !MWFNode.SPLITELEMENT_XOR.Equals(split) && i + 1 < transitions.Length;
+                if (moreToCheck)
+                    _openSplits++;
+                try
+                {
+                    activity.Run();
+                }
+                finally
+                {
+                    if (moreToCheck)
+                        _openSplits--;
+                }
                 // thred.Start();
 
                 //	only the first valid if XOR
                 if (MWFNode.SPLITELEMENT_XOR.Equals(split))
                     return true;
             }	//	for all transitions
+
+            if (!started)
+            {
+                log.Fine("No transition applies after " + last);
+                _noNextState = last.GetWFState();
+            }
             return true;
         }
 
