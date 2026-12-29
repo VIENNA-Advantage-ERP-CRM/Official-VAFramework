@@ -1044,19 +1044,22 @@ namespace VAdvantage.Model
         }
 
         /// <summary>
-        /// Set Value - 7 bit lower case alpha numerics max length 8
+        /// Set Value - cleaned by CleanValue (letters, digits and marks of any script, . @ _), max length 60
         /// </summary>
         /// <param name="value">value</param>
         public new void SetValue(String value)
         {
-            if (value == null || value.Trim().Length == 0)
-                value = GetLDAPUser();
-            if (value == null || value.Length == 0)
-                value = GetName();
-            if (value == null || value.Length == 0)
-                value = "noname";
-            //
-            String result = CleanValue(value);
+            //	use the first candidate that still has something left after cleaning
+            //	(a name written only in characters that are not kept would otherwise give an empty key)
+            String result = "";
+            foreach (String candidate in new String[] { value, GetLDAPUser(), GetName() })
+            {
+                result = CleanValue(candidate);
+                if (result.Length > 0)
+                    break;
+            }
+            if (result.Length == 0)
+                result = "noname";
             //if (result.Length > 8)
             //{
             //    String first = GetName(value, true);
@@ -1077,23 +1080,77 @@ namespace VAdvantage.Model
         }
 
         /// <summary>
-        /// clean value
+        /// clean value - keeps letters, digits and combining marks of any script (Latin, Arabic,
+        /// Devanagari, CJK ...) plus . @ _ ; everything else (spaces, quotes, punctuation) is removed.
+        /// Case is kept.
         /// </summary>
         /// <param name="value">value</param>
-        /// <returns>lower case cleaned value</returns>
+        /// <returns>cleaned value, empty if nothing is left</returns>
         private String CleanValue(String value)
         {
-            char[] chars = value.ToCharArray();
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < chars.Length; i++)
+            if (string.IsNullOrEmpty(value))
+                return "";
+
+            //	same text typed in composed or decomposed form gives the same key
+            try
             {
-                char ch = chars[i];
-                //ch = Char.ToLower(ch);
-                if ((ch >= '0' && ch <= '9')		//	digits
-                    || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '.' || ch == '@' || ch == '_')	//	characters
+                value = value.Normalize(NormalizationForm.FormC);
+            }
+            catch (ArgumentException)
+            {
+                //	invalid unicode (e.g. a lone surrogate) - clean the text as it is
+            }
+
+            StringBuilder sb = new StringBuilder(value.Length);
+            for (int i = 0; i < value.Length; i++)
+            {
+                char ch = value[i];
+
+                if (ch == '.' || ch == '@' || ch == '_')
+                {
+                    sb.Append(ch);
+                    continue;
+                }
+
+                //	a character outside the BMP is two chars (surrogate pair): test and keep as a pair
+                if (char.IsHighSurrogate(ch) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+                {
+                    if (IsKeepableCategory(System.Globalization.CharUnicodeInfo.GetUnicodeCategory(value, i)))
+                        sb.Append(ch).Append(value[i + 1]);
+                    i++;
+                    continue;
+                }
+
+                if (IsKeepableCategory(char.GetUnicodeCategory(ch)))
                     sb.Append(ch);
             }
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// Unicode categories kept by CleanValue: letters of every script, combining marks
+        /// (accents, Arabic diacritics, Devanagari / Thai vowel signs) and decimal digits.
+        /// Quotes, spaces and other punctuation are not kept, which also keeps the value safe
+        /// to use inside the SQL text built in BeforeSave.
+        /// </summary>
+        /// <param name="category">unicode category of a character</param>
+        /// <returns>true if characters of this category are kept</returns>
+        private static bool IsKeepableCategory(System.Globalization.UnicodeCategory category)
+        {
+            switch (category)
+            {
+                case System.Globalization.UnicodeCategory.UppercaseLetter:
+                case System.Globalization.UnicodeCategory.LowercaseLetter:
+                case System.Globalization.UnicodeCategory.TitlecaseLetter:
+                case System.Globalization.UnicodeCategory.ModifierLetter:
+                case System.Globalization.UnicodeCategory.OtherLetter:
+                case System.Globalization.UnicodeCategory.NonSpacingMark:
+                case System.Globalization.UnicodeCategory.SpacingCombiningMark:
+                case System.Globalization.UnicodeCategory.DecimalDigitNumber:
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         /// <summary>

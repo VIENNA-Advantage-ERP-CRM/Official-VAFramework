@@ -382,7 +382,7 @@ namespace VAModelAD.Model
                                 _po.SetAD_Window_ID(MasterDetails.AD_Window_ID);
                                 _po.SetWindowTabID(MasterDetails.AD_Tab_ID);
                                 // copy date from Version table to Master table
-                                bool saveSuccess = CopyVersionToMaster(_po, po, MasterDetails.HasDocValWF);
+                                bool saveSuccess = CopyVersionToMaster(_po, po, MasterDetails.HasDocValWF, (bool)MasterDetails.ImmediateSave);
                                 if (!saveSuccess)
                                 {
                                     if (trx != null)
@@ -539,11 +539,27 @@ namespace VAModelAD.Model
         }
 
         /// <summary>
+        /// Check whether "Version Valid From" of the version record is greater than system date
+        /// </summary>
+        /// <param name="poVersion">Version table record</param>
+        /// <returns>True if version is valid from a future date</returns>
+        private bool IsFutureVersion(PO poVersion)
+        {
+            if (poVersion.Get_ColumnIndex("VersionValidFrom") < 0)
+                return false;
+            DateTime? validFrom = Util.GetValueOfDateTime(poVersion.Get_Value("VersionValidFrom"));
+            return validFrom != null && validFrom.Value.Date > DateTime.Now.Date;
+        }
+
+        /// <summary>
         /// Copy record from Version table to Master table
         /// </summary>
-        /// <param name="po"></param>
+        /// <param name="poMaster">Master table record</param>
+        /// <param name="po">Version table record</param>
+        /// <param name="HasDocValueWF">Document value workflow is linked with Version table</param>
+        /// <param name="isImmediateSave">True if version is saved immediately</param>
         /// <returns></returns>
-        private bool CopyVersionToMaster(PO poMaster, PO po, bool HasDocValueWF)
+        private bool CopyVersionToMaster(PO poMaster, PO po, bool HasDocValueWF, bool isImmediateSave)
         {
             int count = po.Get_ColumnCount();
             for (int i = 0; i < count; i++)
@@ -569,6 +585,12 @@ namespace VAModelAD.Model
                     poMaster.SetIsActive(false);
                 else
                 {
+                    // Master Data Versioning: new record saved with "Version Valid From" greater than system date,
+                    // create Master record as inactive. IsActive is not changed on the Version record, so when
+                    // "Master Version Schedules" process copies this version on to the Master (on/after the
+                    // Valid From date) the Master record becomes active again.
+                    if (!isImmediateSave && IsFutureVersion(po))
+                        poMaster.SetIsActive(false);
                     if (VAdvantage.Common.Common.HasApprovalStatusColumn(poMaster.GetTableName()))
                     {
                         poMaster.Set_Value("ApprovalStatus", "A");
