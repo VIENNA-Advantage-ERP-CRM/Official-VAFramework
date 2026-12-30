@@ -24,11 +24,26 @@ namespace VIS.Helpers
     /// exactly as they do there. Two factor authentication does not: the API takes no one
     /// time password, and the password alone is enough, also for a user who has a second
     /// factor on the login screen.
+    ///
+    /// SuperUser is the one user Login never locks out, so the API limits that account
+    /// itself - see superUserLimit.
     /// </summary>
     public static class ApiAuthHelper
     {
         /// <summary>Realm named in the WWW-Authenticate header of a 401</summary>
         public const string REALM = "VIENNA Advantage";
+
+        /// <summary>AD_User_ID of SuperUser - fixed, whatever its search key</summary>
+        public const int SUPERUSER_ID = 100;
+
+        private const int SUPERUSER_MAX_FAILURES = 5;
+        private const int SUPERUSER_LOCK_MINUTES = 15;
+
+        /* LoginHelper.Login does not count SuperUser's wrong passwords, which would leave the
+           API open to guessing. This count is separate from AD_User.FailedLoginCount, so
+           a lock here never shuts SuperUser out of the login screen, and it ends by itself. */
+        private static readonly LoginAttemptLimiter superUserLimit =
+            new LoginAttemptLimiter(SUPERUSER_MAX_FAILURES, TimeSpan.FromMinutes(SUPERUSER_LOCK_MINUTES));
 
         /// <summary>
         /// Outcome of Authenticate. On failure StatusCode and Error (an AD_Message key) say why.
@@ -62,6 +77,64 @@ namespace VIS.Helpers
             //  the login screen does the same before its first query
             DBConn.SetConnectionString();
 
+            bool wrongPassword;
+            if (!IsSuperUser(userValue))
+            {
+                return CheckCredentials(userValue, password, out wrongPassword);
+            }
+
+            //  one at a time, so that calls sent in parallel cannot get extra guesses
+            lock (superUserLimit)
+            {
+                if (superUserLimit.IsLocked)
+                {
+                    VLogger.Get().Log(Level.WARNING, "API login refused for SuperUser - locked, call from " + GetClientIP());
+                    return Fail(HttpStatusCode.Forbidden, "MaxFailedLoginAttempts");
+                }
+
+                ApiAuthResult result = CheckCredentials(userValue, password, out wrongPassword);
+                if (wrongPassword)
+                {
+                    if (superUserLimit.AddFailure())
+                    {
+                        VLogger.Get().Log(Level.WARNING, "API login of SuperUser locked for " + SUPERUSER_LOCK_MINUTES + " minutes after "
+                            + SUPERUSER_MAX_FAILURES + " wrong passwords, the last from " + GetClientIP());
+                        //  the attempt that reaches the limit says so, as for any other user
+                        return Fail(HttpStatusCode.Forbidden, "MaxFailedLoginAttempts");
+                    }
+                }
+                else if (result.IsAuthenticated || result.Error == "PasswordExpired")
+                {
+                    superUserLimit.Reset();     //  right password
+                }
+                return result;
+            }
+        }
+
+        /// <summary>True when the name is the login name of SuperUser, compared as Login does</summary>
+        private static bool IsSuperUser(string userValue)
+        {
+            try
+            {
+                string superUser = Util.GetValueOfString(DB.ExecuteScalar("SELECT Value FROM AD_User WHERE AD_User_ID=" + SUPERUSER_ID));
+                return String.Equals(userValue, superUser, StringComparison.Ordinal);
+            }
+            catch (Exception ex)
+            {
+                //  not known - apply the limit rather than skip it. Login reports the database error
+                VLogger.Get().Log(Level.SEVERE, "API login - name of SuperUser not read - " + ex.Message);
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Runs the check of the login screen.
+        /// </summary>
+        /// <param name="wrongPassword">true when the password was checked and is not the user's</param>
+        private static ApiAuthResult CheckCredentials(string userValue, string password, out bool wrongPassword)
+        {
+            wrongPassword = false;
+
             LoginModel model = new LoginModel();
             model.Login1Model = new Login1Model();
             model.Login1Model.UserValue = userValue;
@@ -77,12 +150,14 @@ namespace VIS.Helpers
                    the phone, as on the login screen - the API never asks for it. */
                 if (!LoginHelper.Login(model, out roles, GetClientIP(), false, false))
                 {
+                    wrongPassword = true;
                     return Fail(HttpStatusCode.Unauthorized, "UserPwdError");
                 }
             }
             catch (Exception ex)
             {
                 string key = ex.Message;
+                wrongPassword = key == "UserPwdError";
                 if (key == "MaxFailedLoginAttempts" || key == "AccessNotGranted" || key == "RoleNotDefined")
                 {
                     return Fail(HttpStatusCode.Forbidden, key);
@@ -204,7 +279,7 @@ namespace VIS.Helpers
 
         /// <summary>
         /// Message for a key, in the given language. Falls back to the text given when the
-        /// key has no AD_Message - Msg answers with the key itself then.
+        /// key has no AD_Message - Msg answers with the key itself then, or with [key].
         /// </summary>
         public static string GetMessage(string AD_Language, string key, string fallback)
         {
@@ -217,13 +292,13 @@ namespace VIS.Helpers
             {
                 //  the fallback below
             }
-            if (String.IsNullOrEmpty(text) || text == key)
+            if (String.IsNullOrEmpty(text) || text == key || text == "[" + key + "]")
                 return String.IsNullOrEmpty(fallback) ? key : fallback;
             return text;
         }
 
         /// <summary>Address of the caller, as the login screen takes it</summary>
-        private static string GetClientIP()
+        public static string GetClientIP()
         {
             if (HttpContext.Current == null)
                 return "";

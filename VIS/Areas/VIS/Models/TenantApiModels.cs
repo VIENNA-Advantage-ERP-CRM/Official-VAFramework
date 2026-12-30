@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace VIS.Models
@@ -120,5 +121,55 @@ namespace VIS.Models
         /// of these is Updated false.
         /// </summary>
         public List<SystemPasswordResult> PasswordUpdates { get; set; }
+    }
+
+    /// <summary>
+    /// Body of POST api/VISTenant/ResetAdminPassword.
+    /// </summary>
+    public class ResetAdminPasswordRequest
+    {
+        /// <summary>AD_Client_ID of the tenant, above 0</summary>
+        public int TenantID { get; set; }
+
+        /// <summary>Login name of the user, AD_User.Value</summary>
+        public string User { get; set; }
+
+        /// <summary>The new password, plain text - never log it and never send it back</summary>
+        public string NewPassword { get; set; }
+
+        /// <summary>The user must choose a new password at the next sign-in - true when left out</summary>
+        public bool? ChangeAtNextSignIn { get; set; }
+    }
+
+    /// <summary>
+    /// What every answer of ResetAdminPassword has - and all an error has.
+    /// </summary>
+    public class ResetAdminPasswordError
+    {
+        public bool Success { get; set; }
+
+        /// <summary>Message key of the failure (AD_Message), null on success</summary>
+        public string Error { get; set; }
+
+        /// <summary>Failure in words, null on success</summary>
+        public string Message { get; set; }
+    }
+
+    /// <summary>
+    /// Answer of ResetAdminPassword when the new password is saved.
+    /// </summary>
+    public class ResetAdminPasswordResponse : ResetAdminPasswordError
+    {
+        public int TenantID { get; set; }
+        public int UserID { get; set; }
+        public string User { get; set; }
+
+        /// <summary>The saved LastPwdUpdatedOn, in UTC</summary>
+        public DateTime PasswordSetAt { get; set; }
+
+        public bool ChangeAtNextSignIn { get; set; }
+
+        /// <summary>Always false - ResetAdminPassword does not end the user's open sessions</summary>
+        public bool SessionsEnded { get; set; }
     }
 }
