@@ -60,6 +60,8 @@ namespace VIS.Models
             {
                 VLogger.Get().SaveError("WFActiveForRecord", wfStatus);
                 action.Error = "WFActiveForRecord";
+                // Who the document is waiting for (step, role, user), shown instead of the general message
+                action.ErrorText = MWFActivity.GetPendingInfo(ctx, AD_Table_ID, Record_ID);
                 return action;
             }
 
@@ -721,6 +723,10 @@ namespace VIS.Models
         public string DefaultV { get; set; }
         public string DocStatus { get; set; }
         public string Error { get; set; }
+        /// <summary>
+        /// Translated text that replaces the message of Error
+        /// </summary>
+        public string ErrorText { get; set; }
     }
 
 }

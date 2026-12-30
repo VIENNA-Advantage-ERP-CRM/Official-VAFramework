@@ -30,11 +30,13 @@
         var ch = null;
         this.onClose = null;
         var tabmenubusy = $('<div class="vis-busyindicatorouterwrap"><div class="vis-busyindicatorinnerwrap"><i class="vis-busyindicatordiv"></i></div></div>');
-        var loadLabel = $('<label>' + VIS.Msg.getMsg("Loading") + '</label>');
+        var loadLabel = $('<label data-msgkey="Loading">' + VIS.Msg.getMsg("Loading") + '</label>');
         //VIS_427 03/04/2025 Defined variable for reverse date
         var ReverseDatediv = null;
         var $ReverseDate = null;
         var isPeriodOpen = false;
+        // an error was shown: "no options" must not replace it in the same popup
+        var isErrorShown = false;
         /*This array store the column whose value is used to set as reversal date
          and we can add our columns here*/
         var columnArray = ["MovementDate", "DateAcct", "DateTrx", "StatementDate", "VA073_TrxDate", "VAMFG_DateAcct"];
@@ -149,7 +151,14 @@
             setVisibility(false);
             docStatus = result.DocStatus;
             if (result.Error != "@PeriodOpen@" && result.Error != "@PeriodClosed@" && result.Error != null && result.Error != "" && result.Error != 'undefined') {
-                VIS.ADialog.error(result.Error);
+                isErrorShown = true;
+                if (result.ErrorText) {
+                    // translated text with the details, e.g. who the pending approval is waiting for
+                    VIS.ADialog.info("", true, result.ErrorText);
+                }
+                else {
+                    VIS.ADialog.error(result.Error);
+                }
                 return;
             }
 
@@ -190,7 +199,9 @@
             $maindiv.prop("disable", false);
 
             if (self.getNumberOfOptions() == 0) {
-                VIS.ADialog.info("InfoDocActionNoOptions", "");
+                if (!isErrorShown) {
+                    VIS.ADialog.info("InfoDocActionNoOptions", "");
+                }
                 self.log.info("DocAction - No Options");
                 ch.close();
 
@@ -248,7 +259,7 @@
                 $DivInputWrap1.append($DivInputCtrlWrap1);
             //}
             $DivInputCtrlWrap1.append($cmbAction);
-            $DivInputCtrlWrap1.append('<label >' + VIS.Msg.getMsg('DocAction') + '</label>');
+            $DivInputCtrlWrap1.append('<label data-msgkey="DocAction">' + VIS.Msg.getMsg('DocAction') + '</label>');
             //$tr1.append($td11).append($td12);
             $tr1.append($td11);
 
@@ -296,7 +307,7 @@
             $ReverseDate = new VIS.Controls.VDate("DateAcct", true, false, true, VIS.DisplayType.Date, "DateAcct");
             var $ReverseDateWrap = $('<div class="vis-control-wrap">');
             $ReverseDatewrapDiv.append($ReverseDateCalenderIcon).append($ReverseDateWrap);
-            $ReverseDateWrap.append($ReverseDate.getControl().attr('placeholder', ' ').attr('data-placeholder', '')).append('<label>' + VIS.Msg.getMsg("VIS_ReversalDate") + '</label>');
+            $ReverseDateWrap.append($ReverseDate.getControl().attr('placeholder', ' ').attr('data-placeholder', '')).append('<label data-msgkey="VIS_ReversalDate">' + VIS.Msg.getMsg("VIS_ReversalDate") + '</label>');
             ReverseDatediv.append($ReverseDatewrapDiv);
 
             setVisibility(true);
