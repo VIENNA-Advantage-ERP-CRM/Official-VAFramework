@@ -38,6 +38,8 @@ namespace VAdvantage.WF
 {
     public class MWFActivity : X_AD_WF_Activity
     {
+        /** Users named in the pending approval message; the rest is shown as a number	*/
+        private const int MAX_PENDING_USERS = 5;
         /**	State Machine				*/
         private StateEngine _state = null;
         /**	Workflow Node				*/
@@ -233,6 +235,147 @@ namespace VAdvantage.WF
                 sb.Append(activity.ToStringX());
             }
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// Get the message for the user about the unfinished workflow steps of a record: the approval it is waiting
+        /// for, with step, role and user, or, if no approval is pending, the step the workflow is on.
+        /// </summary>
+        /// <param name="ctx">context</param>
+        /// <param name="AD_Table_ID">table id</param>
+        /// <param name="Record_ID">record id</param>
+        /// <returns>translated message, or null if the record has no unfinished step</returns>
+        public static String GetPendingInfo(Ctx ctx, int AD_Table_ID, int Record_ID)
+        {
+            MWFActivity[] acts = Get(ctx, AD_Table_ID, Record_ID, true);
+            if (acts == null || acts.Length == 0)
+                return null;
+
+            //	A pending approval is what the user has to know; other steps are named only without one
+            List<MWFActivity> steps = acts.Where(a => a.IsWaitingForApproval()).ToList();
+            bool isApproval = steps.Count > 0;
+            if (!isApproval)
+                steps = acts.ToList();
+
+            StringBuilder sb = new StringBuilder();
+            foreach (MWFActivity activity in steps)
+            {
+                if (sb.Length > 0)
+                    sb.Append(" ");
+                sb.Append(isApproval
+                    ? GetPendingMsg(ctx, "VIS_WFUnderApproval", "Document is under approval process. Step: {0}.", activity.GetNode().GetName(true))
+                    : GetPendingMsg(ctx, "VIS_WFStillRunning", "Workflow is still running for this document. Step: {0}.", activity.GetNode().GetName(true)));
+
+                //	Only a suspended user step waits for somebody
+                if (isApproval || (WFSTATE_Suspended.Equals(activity.GetWFState()) && activity.GetNode().IsUserManual()))
+                    sb.Append(activity.GetPendingWith());
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Is this step waiting for the decision of an approver
+        /// </summary>
+        /// <returns>true if a suspended user choice step</returns>
+        private bool IsWaitingForApproval()
+        {
+            return WFSTATE_Suspended.Equals(GetWFState()) && GetNode() != null && GetNode().IsUserChoice();
+        }
+
+        /// <summary>
+        /// Role(s) and user(s) this step is waiting for. The step stores only one user of a role, but every user of
+        /// the role(s) can answer it, so for a role the users of the role(s) are named. Names are read without
+        /// role access: the user must see who has the document even without access to that user or role.
+        /// </summary>
+        /// <returns>translated text, starting with a space, or an empty text</returns>
+        private String GetPendingWith()
+        {
+            StringBuilder sb = new StringBuilder();
+            List<int> roleIDs = GetResponsibleRoles();
+            List<string> users = new List<string>();
+            List<int> userIDs = new List<int>();
+            if (roleIDs.Count > 0)
+            {
+                string roleList = string.Join(",", roleIDs);
+                List<string> roles = new List<string>();
+                DataSet ds = DataBase.DB.ExecuteDataset("SELECT AD_Role.Name FROM AD_Role WHERE AD_Role.AD_Role_ID IN ("
+                    + roleList + ") ORDER BY AD_Role.Name", null, null);
+                if (ds != null && ds.Tables.Count > 0)
+                {
+                    foreach (DataRow dr in ds.Tables[0].Rows)
+                        roles.Add(Util.GetValueOfString(dr["Name"]));
+                }
+                if (roles.Count > 0)
+                    sb.Append(" ").Append(GetPendingMsg(GetCtx(), "VIS_WFPendingRole", "Role: {0}.", string.Join(", ", roles)));
+
+                ds = DataBase.DB.ExecuteDataset("SELECT DISTINCT AD_User.AD_User_ID, AD_User.Name FROM AD_User_Roles"
+                    + " INNER JOIN AD_User ON (AD_User.AD_User_ID=AD_User_Roles.AD_User_ID)"
+                    + " WHERE AD_User_Roles.IsActive='Y' AND AD_User.IsActive='Y' AND AD_User_Roles.AD_Role_ID IN ("
+                    + roleList + ") ORDER BY AD_User.Name", null, null);
+                if (ds != null && ds.Tables.Count > 0)
+                {
+                    foreach (DataRow dr in ds.Tables[0].Rows)
+                    {
+                        userIDs.Add(Util.GetValueOfInt(dr["AD_User_ID"]));
+                        users.Add(Util.GetValueOfString(dr["Name"]));
+                    }
+                }
+            }
+
+            //	Direct approver, or the user a role approval was forwarded to
+            if (GetAD_User_ID() > 0 && !userIDs.Contains(GetAD_User_ID()))
+                users.Insert(0, MUser.Get(GetCtx(), GetAD_User_ID()).GetName());
+
+            if (users.Count > 0)
+            {
+                string names = string.Join(", ", users.Take(MAX_PENDING_USERS));
+                if (users.Count > MAX_PENDING_USERS)
+                    names += " " + GetPendingMsg(GetCtx(), "VIS_WFMoreUsers", "(+{0} more)", (users.Count - MAX_PENDING_USERS).ToString());
+                sb.Append(" ").Append(GetPendingMsg(GetCtx(), "VIS_WFPendingUser", "Pending with: {0}.", names));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Roles whose users can answer this step
+        /// </summary>
+        /// <returns>role ids, empty if the step is not given to a role</returns>
+        private List<int> GetResponsibleRoles()
+        {
+            List<int> roleIDs = new List<int>();
+            MWFResponsible resp = GetResponsible();
+            if (resp == null || resp.Get_ID() == 0)
+                return roleIDs;
+            if (resp.IsRole())
+            {
+                roleIDs.Add(resp.GetAD_Role_ID());
+            }
+            else if (MWFResponsible.RESPONSIBLETYPE_MultiRoles.Equals(resp.GetResponsibleType()))
+            {
+                foreach (string id in Util.GetValueOfString(resp.Get_Value("Ref_Roles")).Split(','))
+                {
+                    int AD_Role_ID = Util.GetValueOfInt(id.Trim());
+                    if (AD_Role_ID > 0 && !roleIDs.Contains(AD_Role_ID))
+                        roleIDs.Add(AD_Role_ID);
+                }
+            }
+            return roleIDs;
+        }
+
+        /// <summary>
+        /// Get translated message with its value, or the English text if the message key is not in the dictionary yet
+        /// </summary>
+        /// <param name="ctx">context</param>
+        /// <param name="key">message key</param>
+        /// <param name="defaultText">English text</param>
+        /// <param name="value">value for {0}</param>
+        /// <returns>text</returns>
+        private static String GetPendingMsg(Ctx ctx, string key, string defaultText, string value)
+        {
+            string text = Msg.GetMsg(ctx, key);
+            if (string.IsNullOrEmpty(text) || text.Equals(key) || text.StartsWith("["))
+                text = defaultText;
+            return text.Replace("{0}", value);
         }
 
         /// <summary>
