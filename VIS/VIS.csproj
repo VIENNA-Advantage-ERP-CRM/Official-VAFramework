@@ -948,6 +948,7 @@
     <Compile Include="Areas\VIS\Helpers\ApiAuthHelper.cs" />
     <Compile Include="Areas\VIS\Helpers\HomeHelper.cs" />
     <Compile Include="Areas\VIS\Helpers\JsonHelper.cs" />
+    <Compile Include="Areas\VIS\Helpers\LoginAttemptLimiter.cs" />
     <Compile Include="Areas\VIS\Helpers\LoginHelper.cs" />
     <Compile Include="Areas\VIS\Helpers\LoginTokenStore.cs" />
     <Compile Include="Areas\VIS\Helpers\LookupHelper.cs" />
@@ -963,6 +964,7 @@
     <Compile Include="Areas\VIS\Models\GmailContactsSettings.cs" />
     <Compile Include="Areas\VIS\Models\HistoryDetailsDataModel.cs" />
     <Compile Include="Areas\VIS\Models\SurveyPanelModel.cs" />
+    <Compile Include="Areas\VIS\Models\AdminPasswordModel.cs" />
     <Compile Include="Areas\VIS\Models\TemplateExcel.cs" />
     <Compile Include="Areas\VIS\Models\TenantApiModels.cs" />
     <Compile Include="Areas\VIS\Models\TreeMaintenanceModel.cs" />

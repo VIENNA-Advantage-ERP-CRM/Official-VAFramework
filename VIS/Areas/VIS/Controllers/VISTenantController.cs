@@ -17,8 +17,9 @@ using VIS.Models;
 namespace VIS.Controllers
 {
     /// <summary>
-    /// REST API for tenant creation - what the Initial Tenant Setup screen does, without the
-    /// screen.
+    /// REST API for tenants: CreateTenant does what the Initial Tenant Setup screen does,
+    /// without the screen, and ResetAdminPassword sets a new password for a tenant's
+    /// administrator. What follows is about CreateTenant, see ResetAdminPassword for the other.
     ///
     ///   POST api/VISTenant/CreateTenant
     ///   Authorization: Basic base64(user:password)
@@ -191,6 +192,145 @@ namespace VIS.Controllers
             }
 
             return Respond(HttpStatusCode.OK, response);
+        }
+
+        /// <summary>
+        /// Sets a new password for a tenant's administrator (any active login user of the
+        /// tenant). The caller makes the password; it is never logged and never sent back.
+        ///
+        ///   POST api/VISTenant/ResetAdminPassword
+        ///   Authorization: Basic base64(SuperUser:password)
+        ///   Content-Type: application/json
+        ///   body: ResetAdminPasswordRequest
+        ///
+        /// Only SuperUser may call it - unlike CreateTenant, a System role is not enough.
+        /// The user's open browser and API Services sessions are not ended.
+        /// </summary>
+        /// <returns>
+        /// 200 - the new password is saved (ResetAdminPasswordResponse).
+        /// Any other status - it was not changed (ResetAdminPasswordError):
+        /// 400 - FillMandatoryFields, mustMatchCriteria.
+        /// 401 - UserPwdError.
+        /// 403 - PasswordResetNotAllowed: the caller is not SuperUser. Or the sign-in was
+        ///       refused: PasswordExpired, MaxFailedLoginAttempts, AccessNotGranted, RoleNotDefined.
+        /// 404 - VIS_UserNotFound. Always with Error set: without it the caller takes the 404
+        ///       to mean that this version has no such method.
+        /// 409 - VIS_UserNotUnique, VIS_UserOnlyLDAP.
+        /// 500 - ErrorResettingPassword.
+        /// </returns>
+        [HttpPost]
+        [AllowAnonymous]    //  the credentials are checked below, per call - there is no login cookie
+        public HttpResponseMessage ResetAdminPassword([FromBody] ResetAdminPasswordRequest request)
+        {
+            HttpStatusCode status;
+            ResetAdminPasswordError answer;
+            try
+            {
+                answer = ResetPassword(request, out status);
+            }
+            catch (Exception ex)
+            {
+                VLogger.Get().Log(Level.SEVERE, "Tenant API - ResetAdminPassword failed - " + ex.Message);
+                answer = ResetError(HttpStatusCode.InternalServerError, "ErrorResettingPassword", out status);
+            }
+
+            /* One line per call, whatever the outcome, without secrets. As a warning, so it
+               is written at the usual log levels too. (SaveInfo writes nothing.) */
+            VLogger.Get().Log(Level.WARNING, "Tenant API - ResetAdminPassword: tenant=" + (request == null ? "" : request.TenantID.ToString())
+                + ", user=" + (request == null || request.User == null ? "" : request.User.Replace('\r', ' ').Replace('\n', ' '))
+                + ", result=" + (int)status + " " + (answer.Success ? "OK" : answer.Error)
+                + ", caller address=" + ApiAuthHelper.GetClientIP());
+
+            //  always JSON, whatever the Accept header says
+            HttpResponseMessage response = Request.CreateResponse(status, answer, Configuration.Formatters.JsonFormatter);
+            if (status == HttpStatusCode.Unauthorized)
+            {
+                AddChallenge(response);
+            }
+            return response;
+        }
+
+        /// <summary>
+        /// The work of ResetAdminPassword. Throws only while nothing has been changed yet.
+        /// </summary>
+        private ResetAdminPasswordError ResetPassword(ResetAdminPasswordRequest request, out HttpStatusCode status)
+        {
+            ApiAuthHelper.ApiAuthResult auth = ApiAuthHelper.Authenticate(Request);
+            if (!auth.IsAuthenticated)
+            {
+                return ResetError(auth.StatusCode, auth.Error, out status);
+            }
+            if (auth.Model.Login1Model.AD_User_ID != ApiAuthHelper.SUPERUSER_ID)
+            {
+                return ResetError(HttpStatusCode.Forbidden, "PasswordResetNotAllowed", out status);
+            }
+
+            //  ModelState: a value of the wrong type. Tenant 0 is refused - no System users here
+            if (request == null || !ModelState.IsValid || request.TenantID <= 0
+                || String.IsNullOrWhiteSpace(request.User) || String.IsNullOrEmpty(request.NewPassword))
+            {
+                return ResetError(HttpStatusCode.BadRequest, "FillMandatoryFields", out status);
+            }
+
+            AdminPasswordModel model = new AdminPasswordModel();
+            List<AdminPasswordModel.LoginUser> users = model.FindLoginUsers(request.TenantID, request.User);
+            if (users.Count == 0)
+            {
+                return ResetError(HttpStatusCode.NotFound, "VIS_UserNotFound", out status,
+                    "The tenant " + request.TenantID + " has no active login user " + request.User + ".");
+            }
+            if (users.Count > 1)
+            {
+                return ResetError(HttpStatusCode.Conflict, "VIS_UserNotUnique", out status);
+            }
+            AdminPasswordModel.LoginUser user = users[0];
+            if (user.IsOnlyLDAP)
+            {
+                return ResetError(HttpStatusCode.Conflict, "VIS_UserOnlyLDAP", out status);
+            }
+
+            //  not compared with the old password, so the same call can be repeated
+            string error = LoginHelper.ValidatePassword(null, request.NewPassword, request.NewPassword);
+            if (!String.IsNullOrEmpty(error))
+            {
+                return ResetError(HttpStatusCode.BadRequest, error, out status);
+            }
+
+            bool changeAtNextSignIn = request.ChangeAtNextSignIn ?? true;
+            if (!model.SavePassword(request.TenantID, user.AD_User_ID, request.NewPassword, changeAtNextSignIn, ApiAuthHelper.SUPERUSER_ID))
+            {
+                return ResetError(HttpStatusCode.InternalServerError, "ErrorResettingPassword", out status);
+            }
+
+            //  Saved. From here on the answer is 200, so nothing below may throw.
+            ResetAdminPasswordResponse response = new ResetAdminPasswordResponse()
+            {
+                Success = true,
+                TenantID = request.TenantID,
+                UserID = user.AD_User_ID,
+                User = user.Value,
+                PasswordSetAt = model.GetPasswordSetAt(user.AD_User_ID),
+                ChangeAtNextSignIn = changeAtNextSignIn,
+                SessionsEnded = false
+            };
+            model.DisconnectMobileApp(user.AD_User_ID);
+            status = HttpStatusCode.OK;
+            return response;
+        }
+
+        /// <summary>
+        /// Error answer of ResetAdminPassword.
+        /// </summary>
+        /// <param name="text">English text when the key has no AD_Message, null for the default one</param>
+        private ResetAdminPasswordError ResetError(HttpStatusCode errorStatus, string error, out HttpStatusCode status, string text = null)
+        {
+            status = errorStatus;
+            return new ResetAdminPasswordError()
+            {
+                Success = false,
+                Error = error,
+                Message = ApiAuthHelper.GetMessage(null, error, text ?? GetDefaultText(error))
+            };
         }
 
         /// <summary>
@@ -430,10 +570,16 @@ namespace VIS.Controllers
             });
             if (status == HttpStatusCode.Unauthorized)
             {
-                ApiAuthHelper.SuppressLoginRedirect();
-                response.Headers.WwwAuthenticate.Add(new AuthenticationHeaderValue("Basic", "realm=\"" + ApiAuthHelper.REALM + "\""));
+                AddChallenge(response);
             }
             return response;
+        }
+
+        /// <summary>Completes a 401: names the scheme to authenticate with, and keeps it a 401</summary>
+        private static void AddChallenge(HttpResponseMessage response)
+        {
+            ApiAuthHelper.SuppressLoginRedirect();
+            response.Headers.WwwAuthenticate.Add(new AuthenticationHeaderValue("Basic", "realm=\"" + ApiAuthHelper.REALM + "\""));
         }
 
         private HttpResponseMessage Respond(HttpStatusCode status, CreateTenantResponse body)
@@ -468,6 +614,11 @@ namespace VIS.Controllers
                 case "mustMatchCriteria": return "Password must start with a letter, be at least 5 characters long and contain an upper case letter, a lower case letter, a digit and one of @$!%*?&";
                 case "SystemUserNotFound": return "System account not found";
                 case "SystemPasswordNotUpdated": return "Tenant created, but the password of these system accounts was not changed";
+                case "FillMandatoryFields": return "tenantID (above 0), user and newPassword are mandatory";
+                case "PasswordResetNotAllowed": return "Only SuperUser may reset the password of a tenant's administrator";
+                case "VIS_UserNotUnique": return "More than one active login user of the tenant has this login name";
+                case "VIS_UserOnlyLDAP": return "The user signs in through LDAP only - a password set here has no effect";
+                case "ErrorResettingPassword": return "The password could not be changed";
                 default: return key;
             }
         }
